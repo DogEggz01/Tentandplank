@@ -24,17 +24,19 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
   - You can still drink 100% water damage alcohol and water, you will be fine.
 - When water level in ship pass 15% of the cargo height, it will count as soaked and start damaging the cargo.
   - This means smaller cargo is more easily to get damage, also this means you can avoid this by elevated the cargo.
-  - Water level over 5% don't increase damage rate. Soaking damage rate is fixed.
+  - Water level over 15% don't increase damage rate. Soaking damage rate is fixed.
 - After 10% of water damage, your cargo will start having water stain, that's your visual cue that your cargo start decreasing value.
 - Water damage will also deepen your cargo's crate color.
 - Wetted cargo can be dried. As long as it's water damage is below 80% (include 80%). It can be dried back up to 20%
   - 20% water damage will result in 90% good price
 - Trade good using luxury curve can only be dried up to 50% (60% of good price)
+- Normal lantern will dry cargo as it's 70% covered. Big Lantern from Firefly Grotto will dry cargo as 50% covered.
+- Cargo that is drying will show yellow outline.
 - Liquid cargo cannot be dried. So don't let it reach 100%.
 - Drying requires you to place cargo under open sky. Under full open sky and clear weather, every in game day will dry 30% of water damage.
   - If the cargo is covered by something on top of it partially, it will still dry, but slower.
   - Fully covered cargo (either by other cargo, or by the ship structure) will not dry.
-  - Cargo that have water touching it but below it's 5% height will also not dry.
+  - Cargo that have water touching it but below it's 15% height will also not dry.
 - Rain will damage uncovered cargo. Partially covered cargo still get rain damage, but at slower speed.
   - If you are on small ship that don't have many hull structure to provide cover. Put things on top of cargo to cover it also work.
 - The speed that cargo get damage is tied to rain intensity. Inside the storm and at the outskirt of storm will have diffent water damage rate.
@@ -79,7 +81,7 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 ## Canvas pack for rain shelter
 <img width="1536" height="864" alt="image" src="https://github.com/user-attachments/assets/544e796a-4dce-4e3e-b087-f69c2185ec88" />
 
-- Canvas pack now sold at every vendor that also sell oakum
+- Canvas pack now sold at every vendor that also sell oakum. You also start with one old canvas pack that only last for 2 days.
 - When holding the pack, you can aim at ship's fixed surface and line(shroud/stay), or any item you hammered on board, it will show green shadow as tying spot.
 - Press R to set the tying spot of the tarp(minimum 3), then press E to make the tarp.
 - Order of assigning spot matter, rope will be run through according to your order, this is made so you can make irregular shape.
@@ -88,11 +90,19 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - If you unnailed the item that is tied to tarp, it will drop and goes back to canvas pack.
 - To take off the tarp, go to one of the corner and press R. You will get the canvas pack back.
 - Tarp will act like full cover, protecting it from rain, but also prevent it from drying. Partial cover/drying work like before.
+- Tarp also provide rain water intake reduction like ship superstructure.
+- You can reach the maximum 20% reduction when your tarp is same size as Junk canvas cover.
+- Multiple tarp share the 20% maximum limit. Tarp underdeck won't provide the reduction.
 - Tarp have 10 in game days lifespan, it will become darker overtime, on 10th day, it will be torn and stop provide cover.
   - Taking out the torn tarp won't produce the canvas pack.
   - Tarp in Canvas pack won't progress their lifespan, you can keep it forever
 - Tarp you left on other ship will still progress their lifespan, remember to take it down if you want to go sail other ship!
 - You can repair tarp by using another canvas pack. Hold the canvas pack, aim at 1 of the corner and press R.
+- In configurator you can select color you want(vanilla sail color), press **R** at tarp knot's to change to configurator selected color.
+- Each Tarp can be apply color separately 
+- Custom Color option offered. You can input the Hexcode in Configurator to make custom color for your tarp.
+- If just press R at tarp knot without manually select any color in configurator, it will just cycle to next color with every press.
+
 ## Wood pole
 <img width="3840" height="2160" alt="20E978~1" src="https://github.com/user-attachments/assets/76e1bdbb-07ce-415f-9337-56bec8d42296" />
 
@@ -126,18 +136,22 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - You can only snap crate 1 layer high.
 - After nailed all the snapped crate on pallet, there will be a rope showing up tied the crates with pallet.
 - If you unnail the pallet and pick it up. All the items that is nailed on pallet will be picked up together.
-- You can use knife to cut pallet in half, it could still take smaller crate.
+- You can use hatchet to cut pallet in half, it could still take smaller crate.
 - Cutting half pallet will give you wood planks.
 ## Configurator options
-- Water damage: toggle on/off. Default off
+- Water damage: toggle on/off. Default off.
 - Water damage hint: show when pointing at cargo. Default on
-- Water damage speed and Drying speed.
+- Water damage speed and Drying speed options.
+- Lantern Drying power: default as 70% covered, big lantern -20%
 - Cargo Cover ratio: show when pointing at cargo. Default off
 - Fragile cargo damage: Toggle on/off. Default off.
 - Fragile cargo hint: default on.
 - Tarp Wearing: make tarp wear across 10 days. Default off.
+- Tarp color: select next color you want to assign, with a custom color option(hexcode needed)
 - Blue outline for wet cargo: toggle on/off.
+- Yellow outline for drying cargo: toggle on/off
 - Plank hammer time: 0s - 20s. Default 20s.
 - Plank repair amount: fixing fee equivelent(default) or x% per plank(slider).
 - Plank/pole dimension adjustment hotkey change
 - Plank/pole weight hint: Default off.
+
