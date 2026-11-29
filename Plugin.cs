@@ -25,7 +25,8 @@ namespace TentandPlank
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "DogEggz.TentandPlank";
-        public const string Version = "1.1.7";
+        public const string Version = "1.1.8";
+        internal const string Namespace = "TentandPlank";
         internal static ManualLogSource Log;
         internal static Plugin Instance;
         private Harmony harmony;
@@ -96,6 +97,7 @@ namespace TentandPlank
     internal static class Settings
     {
         internal static ConfigEntry<bool> WaterDamage, WaterDamageHint, CoverHint, TarpWear, CargoDamageHint, FragileCargo;
+        internal static ConfigEntry<string> TarpColour, TarpColourCode;
         internal static ConfigEntry<KeyboardShortcut> BraceKey;
         // The pole's and plank's size keys, shortcuts as the brace key (BOARD_PLANK_DRAFT.md; the user, 2026-11-08: "Add hotkey configuration
         // for length/radius control of poles, and lenght/width/thickness control of plank in configurator"); read by RodKeys (Item.cs).
@@ -181,67 +183,74 @@ namespace TentandPlank
         internal static void Bind(ConfigFile config)
         {
             WaterDamage = config.Bind("Cargo", "Enable water damage", false,
-                "Enable cargo water damage, drying, wet appearance and condition-based value reductions. When off, saved condition pauses and cargo has full condition value. Re-enabling resumes the saved condition.");
+                "Cargo gets wet and loses value. Off: damage pauses, cargo at full value.");
             WaterDamageHint = config.Bind("Cargo", "Show water damage percentage", true,
-                "Show remaining water condition (100% to 0%) below vulnerable cargo hints. Hidden when water damage is disabled. This setting only changes the hint, not damage or cargo value.");
+                "Show cargo's water condition (100% to 0%) in its hint.");
             WaterDamageSpeedOption = config.Bind("Cargo", "Water damage speed", WaterSpeed.Normal, new ConfigDescription(
-                "How fast cargo takes water damage, in water aboard, in the sea and in rain: 0.25x, 0.5x, 0.75x or 1x (the default). Where cargo gets wet stays the same. No effect while water damage is disabled.",
+                "How fast cargo takes water damage.",
                 null, new ConfigurationManagerAttributes { CustomDrawer = WaterSpeedButtons }));
             DryingSpeedOption = config.Bind("Cargo", "Drying speed", DryingSpeedChoice.AsWaterDamage, new ConfigDescription(
-                "How fast wet cargo dries: as the water damage speed (the default), or 1x, 1.5x, 2x, 2.5x or 3x. How far cargo dries back stays the same. No effect while water damage is disabled.",
+                "How fast wet cargo dries.",
                 null, new ConfigurationManagerAttributes { CustomDrawer = DryingSpeedButtons }));
             LanternCoverOption = config.Bind("Cargo", "Lantern drying as % covered", Rules.LanternCoverDefault, new ConfigDescription(
-                "Lantern drying speed same as how many % covered. Big Lantern will be this value -20%.",
+                "Near a lit lantern, cargo dries as if this % covered. Big lantern: 20% less.",
                 new AcceptableValueRange<int>(Rules.LanternCoverLeast, Rules.LanternCoverMost)));
             LanternCoverOption.SettingChanged += (s,e) => Lanterns.Changed();
             CoverHint =config.Bind("Cargo", "Show cover percentage", false,
-                "Show how much of vulnerable cargo's top is under cover (a deck, a roof or a canvas tarp), 0% to 100%, below its water damage line. Hidden when water damage is disabled. This setting only changes the hint.");
+                "Show how much of the cargo's top is covered, in its hint.");
             WetOutlineOption = config.Bind("Cargo", "Deep blue outline on wet cargo", true,
-                "When you look at cargo that is getting wetter right now (in water aboard or in the sea, or in rain with its top not fully covered), its outline is deep blue instead of the usual colour. Cargo that is already wet but out of the water and the rain shows the usual outline. Never shown while water damage is disabled.");
+                "Outline cargo deep blue while it is getting wet.");
             DryingOutlineOption = config.Bind("Cargo", "Yellow outline for drying cargo", true,
-                "When you look at wet cargo that is drying right now (in the open air or by a lit lantern), its outline is yellow instead of the usual colour, until it has dried as far as it can. Never shown while water damage is disabled.");
+                "Outline cargo yellow while it is drying.");
             FragileCargo = config.Bind("Cargo", "Enable fragile cargo", false,
-                "Fragile cargo (gems, sculptures, marble) is damaged by hull impacts and loses value. When off, saved damage pauses and cargo has full value. Re-enabling resumes the saved damage.");
+                "Hull impacts damage fragile cargo. Off: damage pauses.");
             CargoDamageHint = config.Bind("Cargo", "Show cargo damage percentage", true,
-                "Show the damage of fragile cargo (gems, sculptures, marble), 0% intact to 100% ruined, below its other hint lines. Hidden when fragile cargo is disabled. This setting only changes the hint.");
-            BraceKey = config.Bind("Wood pole", "Brace key", new KeyboardShortcut(KeyCode.H),
-                "While holding a wood pole, this key braces it (held at your side, pointing forward: with the pick-up key held (the left mouse by default) it pushes boats, docks or the sea bed) or holds it loosely again.");
-            KeyboardShortcut Key(KeyCode k) => new KeyboardShortcut(k);
-            PoleLongerKey = config.Bind("Wood pole", "Longer key", Key(KeyCode.Q), "While holding a wood pole, or pointing at one attached and not nailed, this key makes it 0.1 m longer (held: it keeps lengthening). Held with the mouse wheel, the game's rotate key leans the pole instead.");
-            PoleShorterKey = config.Bind("Wood pole", "Shorter key", Key(KeyCode.E), "While holding a wood pole, or pointing at one attached and not nailed, this key makes it 0.1 m shorter (held: it keeps shortening).");
-            PoleThickerKey = config.Bind("Wood pole", "Thicker key", Key(KeyCode.O), "While holding a wood pole, or pointing at one attached and not nailed, this key makes its diameter 0.2x bigger (up to 10x).");
-            PoleThinnerKey = config.Bind("Wood pole", "Thinner key", Key(KeyCode.L), "While holding a wood pole, or pointing at one attached and not nailed, this key makes its diameter 0.2x smaller (down to 1x).");
-            PlankLongerKey = config.Bind("Wood plank", "Longer key", Key(KeyCode.Q), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it 0.1 m longer (held: it keeps lengthening).");
-            PlankShorterKey = config.Bind("Wood plank", "Shorter key", Key(KeyCode.E), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it 0.1 m shorter (held: it keeps shortening).");
-            PlankWiderKey = config.Bind("Wood plank", "Wider key", Key(KeyCode.O), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it wider, to the next 0.05 m (up to 1 m).");
-            PlankNarrowerKey = config.Bind("Wood plank", "Narrower key", Key(KeyCode.L), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it narrower, to the next 0.05 m (down to 0.05 m).");
-            PlankThickerKey = config.Bind("Wood plank", "Thicker key", Key(KeyCode.I), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it thicker, to the next 0.05 m (up to 1 m).");
-            PlankThinnerKey = config.Bind("Wood plank", "Thinner key", Key(KeyCode.K), "While holding a wood plank in placement mode, or pointing at one attached by one end and not nailed, this key makes it thinner, to the next 0.05 m (down to the standard 45 mm).");
+                "Show fragile cargo's damage (0% to 100%) in its hint.");
+            ConfigEntry<KeyboardShortcut> Key(string section, string key, KeyCode code, string shown, int order, string tip) =>
+                config.Bind(section, key, new KeyboardShortcut(code), new ConfigDescription(tip, null, new ConfigurationManagerAttributes { DispName = shown, Order = order }));
+            BraceKey = Key("Wood pole", "Brace key", KeyCode.H, "Brace key", 6, "Brace a held pole; with the pick-up key it pushes boats, docks or the sea bed.");
+            PoleLongerKey = Key("Wood pole", "Longer key", KeyCode.Q, "Increase length", 5, "Lengthen a held or attached (not nailed) pole by 0.1 m. With the mouse wheel: lean it.");
+            PoleShorterKey = Key("Wood pole", "Shorter key", KeyCode.E, "Decrease length", 4, "Shorten a held or attached (not nailed) pole by 0.1 m.");
+            PoleThickerKey = Key("Wood pole", "Thicker key", KeyCode.O, "Increase thickness", 3, "Thicken a held or attached (not nailed) pole.");
+            PoleThinnerKey = Key("Wood pole", "Thinner key", KeyCode.L, "Decrease thickness", 2, "Thin a held or attached (not nailed) pole.");
+            PlankLongerKey = Key("Wood plank", "Longer key", KeyCode.Q, "Increase length", 6, "Lengthen a plank being placed or attached (not nailed) by 0.1 m.");
+            PlankShorterKey = Key("Wood plank", "Shorter key", KeyCode.E, "Decrease length", 5, "Shorten a plank being placed or attached (not nailed) by 0.1 m.");
+            PlankWiderKey = Key("Wood plank", "Wider key", KeyCode.O, "Increase width", 4, "Widen a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankNarrowerKey = Key("Wood plank", "Narrower key", KeyCode.L, "Decrease width", 3, "Narrow a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankThickerKey = Key("Wood plank", "Thicker key", KeyCode.I, "Increase thickness", 2, "Thicken a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankThinnerKey = Key("Wood plank", "Thinner key", KeyCode.K, "Decrease thickness", 1, "Thin a plank being placed or attached (not nailed) by 0.05 m.");
             // The user, 2026-11-08: "also add a configurator option, default off, when enable, show the weight of the current plank/pole on the text also".
             ShowRodWeight = config.Bind("Wood pole", "Show pole and plank weight", false,
-                "While holding a wood pole or plank, the line under the view (its size) also shows its weight in lb.");
+                "Show a held pole's or plank's weight.");
             HammerTime = config.Bind("Wood plank", "Hammering time", 20, new ConfigDescription(
-                "Seconds of hammering for one wood plank to repair a damaged hull (0: at once). Half this when the hull is caulked with oakum.",
+                "Seconds to hammer in one plank. Halved on a caulked hull.",
                 new AcceptableValueRange<int>(0, 20)));
             PlanksNeeded = config.Bind("Wood plank", "Planks needed", PlankCount.FeeEquivalent, new ConfigDescription(
-                "Fixing fee equivalent: the planks a ship needs for 1% of its hull cost about what the shipyard charges to repair it (more planks for a bigger, dearer ship). Fixed per plank: every plank repairs the slider's share of any ship's hull, 0.5% to 10% in 0.5% steps (0.5% by default: 2 planks for 1%).",
+                "Planks per 1% of hull: as the shipyard's fee, or a fixed % per plank.",
                 null, new ConfigurationManagerAttributes { CustomDrawer = PlankCountButtons }));
             PlankRepairPercent = config.Bind("Wood plank", "Hull repaired per plank", .5f, new ConfigDescription(
-                "With \"Planks needed\" on Fixed per plank: the share of a ship's hull one plank repairs, 0.5% to 10% in 0.5% steps. Set with the slider under \"Planks needed\".",
+                "Hull % one plank repairs on Fixed.",
                 new AcceptableValueRange<float>((float)Rules.PlankRepairLeast, (float)Rules.PlankRepairMost), new ConfigurationManagerAttributes { Browsable = false }));
             TarpWear = config.Bind("Canvas", "Tarp wearing", false,
-                "Tied canvas tarps lose 10 health a game day and tear at 0. When off, every tarp's health, colour and holes stay as they are. Turning it back on continues wearing from there.");
+                "Tied tarps lose 10 health a day and tear at 0. Off: wear pauses.");
             WaterDamage.SettingChanged += (s, e) => { foreach (var c in CargoCondition.Active) c.RefreshSettings(); };
             WaterDamageHint.SettingChanged += (s, e) => { foreach (var c in CargoCondition.Active) c.RefreshHint(); };
             CoverHint.SettingChanged += (s, e) => { foreach (var c in CargoCondition.Active) c.RefreshHint(); };
             CargoDamageHint.SettingChanged += (s, e) => { foreach (var c in CargoCondition.Active) c.RefreshHint(); };
             FragileCargo.SettingChanged += (s, e) => { foreach (var c in CargoCondition.Active) { c.RefreshHint(); c.RefreshAppearance(); } };
-            TarpWear.SettingChanged += (s, e) => { tarpWearWas = Tarps.Rebase(tarpWearWas); };
+            TarpWear.SettingChanged += (s, e) => { tarpWearWas = TarpCloth.Rebase(tarpWearWas); };
             tarpWearWas = TarpWear.Value;
+            TarpColour = config.Bind("Canvas", "Tarp colour", Rules.TarpDefault, new ConfigDescription(
+                "Color new tarps are tied in. R on a tarp's knot gives it this color, then the next.",
+                null, new ConfigurationManagerAttributes { DispName = "Tarp color", CustomDrawer = TarpColours.Draw }));
+            TarpColourCode = config.Bind("Canvas", "Tarp colour code", "#FFFFFF", new ConfigDescription(
+                "Custom Color as #RRGGBB.",
+                null, new ConfigurationManagerAttributes { DispName = "Tarp color code", Browsable = false }));
+            TarpColours.ReadOld();
         }
     }
     // Read by the configurator (Configuration Manager) by name: draws a setting with the mod's own controls.
-    internal sealed class ConfigurationManagerAttributes { public Action<ConfigEntryBase> CustomDrawer; public bool? HideDefaultButton; public bool? Browsable; }
+    internal sealed class ConfigurationManagerAttributes { public Action<ConfigEntryBase> CustomDrawer; public bool? HideDefaultButton; public bool? Browsable; public string DispName; public int? Order; }
 
     // ---- Notices ----
     // The game shows a notification as one text over a parchment of fixed size and never wraps it: each line is wrapped at
@@ -298,28 +307,34 @@ namespace TentandPlank
         // save's own.
         public static bool StaleSave(double savedHour, double gameHour) => savedHour > 0 && Math.Abs(savedHour - gameHour) > .01;
     }
-    // The goods' price curves, for the Luxury goods' drying ceiling (EconomyOverhaul's table, as of 0.10.0).
     public enum PriceProfile { Staple, ConsumerGoods, Industrial, Precious, Luxury }
-    public static class PriceCurves
+    internal sealed class GoodRow { internal int Good; internal PriceProfile? Profile; internal bool WaterProof, Liquid, Fragile, Cargo; }
+    internal static class Content
     {
-        public static bool TryProfile(int good, out PriceProfile profile)
+        private static GoodRow[] goods;
+        private static GoodRow[] Goods => goods ?? (goods = Read());
+        private static GoodRow[] Read()
         {
-            profile = PriceProfile.Luxury;
-            if (good < 1 || good > 64 || good == 45 || good == 51) return false;
-            switch (good)
-            {
-                case 1: case 2: case 3: case 4: case 9: case 10:
-                case 16: case 17: case 18: case 25:
-                case 42: case 54: profile = PriceProfile.Staple; break;
-                case 6: case 7: case 8: case 11: case 12: case 13: case 14: case 15: case 46:
-                case 19: case 26: case 27: case 29: case 36: case 43: case 48: case 49:
-                case 52: case 58: case 59: case 63: profile = PriceProfile.ConsumerGoods; break;
-                case 21: case 23: case 33: case 35: case 47: case 57: case 61:
-                    profile = PriceProfile.Industrial; break;
-                case 20: case 22: case 56: profile = PriceProfile.Precious; break;
-            }
-            return true;
+            var rows = Embedded.Csv("goods.csv", false).ToList();
+            string[] head = rows[0];
+            int Column(string name) { int i = Array.IndexOf(head, name); if (i < 0) throw new InvalidDataException("goods.csv has no column " + name); return i; }
+            int good = Column("good"), profile = Column("profile"), waterproof = Column("waterproof"), liquid = Column("liquid"), fragile = Column("fragile"), cargo = Column("cargo");
+            var list = rows.Skip(1).Select(c => new GoodRow { Good = int.Parse(c[good]), Profile = c[profile].Length > 0 ? (PriceProfile?)(PriceProfile)Enum.Parse(typeof(PriceProfile), c[profile]) : null,
+                WaterProof = c[waterproof] == "1", Liquid = c[liquid] == "1", Fragile = c[fragile].Length > 0 && float.Parse(c[fragile], System.Globalization.CultureInfo.InvariantCulture) >= 1,
+                Cargo = c[cargo] == "1" }).ToList();
+            var table = new GoodRow[list.Max(g => g.Good) + 1];
+            foreach (var g in list) table[g.Good] = g;
+            return table;
         }
+        internal static GoodRow Good(int good) => (uint)good < (uint)Goods.Length ? Goods[good] : null;
+        internal static HashSet<int> GoodSet(Func<GoodRow, bool> test) => new HashSet<int>(Goods.Where(g => g != null && test(g)).Select(g => g.Good));
+    }
+    internal static class Uninstall { internal static bool Prepared => false; }
+    internal static class Startup { internal static bool BlocksGameplay => false; }
+    public sealed partial class CargoCondition
+    {
+        private static partial bool FragileMission(CargoState c, Good g) => false;
+        internal static partial bool Delivered(int id) => false;
     }
 
     // Ships by their save index (a tied tarp remembers its ship by it), from the save manager's list: the game switches off ships
@@ -416,8 +431,8 @@ namespace TentandPlank
             bool valid = s != null && s.version == 1 && s.cargo != null && s.removedCargo != null && s.tarps != null && Finite(s.savedHour) && s.savedHour >= 0 &&
                 s.cargo.All(c => c != null && c.id > 0 && c.good >= 1 && c.good <= 64 && c.good != 45 && Finite(c.health) && c.health >= 0 && c.health <= 100 &&
                     Finite(c.impact) && c.impact >= 0 && c.impact <= 100 && (c.stainHistory == null || c.stainHistory.Length == CargoStainHistory.Bytes)) &&
-                s.cargo.Select(c => c.id).Distinct().Count() == s.cargo.Count && s.tarps.All(t => Tarps.ValidRecord(t) && Tarps.FourSpots(t)) &&
-                (s.otherTarps == null || s.otherTarps.All(Tarps.ValidRecord));
+                s.cargo.Select(c => c.id).Distinct().Count() == s.cargo.Count && s.tarps.All(t => TarpRecords.ValidRecord(t) && TarpRecords.FourSpots(t)) &&
+                (s.otherTarps == null || s.otherTarps.All(TarpRecords.ValidRecord));
             if (!valid) throw new InvalidDataException("Tent and Plank save records failed integrity checks");
         }
     }
@@ -433,14 +448,14 @@ namespace TentandPlank
         internal static void Reset()
         {
             Ready = false; Loading = false; SaveBlocked = false; State = new SaveState();
-            Cargo.Clear(); Removed.Clear(); Tarps.Clear();
+            Cargo.Clear(); Removed.Clear(); TarpRecords.Clear();
         }
         internal static void Save()
         {
             if (!Ready || SaveBlocked) return;
             foreach (var c in CargoCondition.Active) c.PrepareSave();
             CargoRecords.Prune();
-            var tarps = Tarps.Records(); State.tarps = tarps.Where(Tarps.FourSpots).ToList(); State.otherTarps = tarps.Where(t => !Tarps.FourSpots(t)).ToList();
+            var tarps = TarpRecords.Records(); State.tarps = tarps.Where(TarpRecords.FourSpots).ToList(); State.otherTarps = tarps.Where(t => !TarpRecords.FourSpots(t)).ToList();
             State.savedHour = CalendarHour;
             StateCodec.Validate(State);
             GameState.modData[Plugin.Guid] = StateCodec.Write(State);
@@ -474,7 +489,7 @@ namespace TentandPlank
             foreach (var c in State.cargo) Cargo.Add(c.id, c);
             foreach (int id in State.removedCargo) Removed.Add(id);
             Ready = true; Loading = false;
-            Tarps.Loaded();
+            TarpRecords.Loaded();
             foreach (var c in new List<CargoCondition>(CargoCondition.Active)) c.Restore();
         }
     }
@@ -539,9 +554,9 @@ namespace TentandPlank
     // The record goes only when the destroy really ran: another mod's prefix may refuse it and the item stays (New Beginnings' starter items;
     // EconomyOverhaul's deep review of 2026-11-09, question 4a). The postfix reads __runOriginal, which holds every prefix's answer whatever their
     // order; the parent is read in the prefix, before ExitBoat sets it to -1.
-    [HarmonyPatch(typeof(ShipItem), "DestroyItem")] internal static class RetireCargoRecordPatch
+    internal static class RetireCargoRecordPatch
     {
-        static void Prefix(ShipItem __instance, out int __state)
+        internal static void Prefix(ShipItem __instance, out int __state)
         {
             __state = 0;
             if (!World.Ready || World.Loading || GameState.currentlyLoading || World.SaveBlocked) return;
@@ -551,23 +566,25 @@ namespace TentandPlank
             bool comesBack = parent == -3 && World.Cargo.ContainsKey(save.instanceId) && CargoRecords.ComesBack(save);
             if (CargoRecords.Retires(parent, comesBack)) __state = save.instanceId;
         }
-        static void Postfix(int __state, bool __runOriginal) { if (__runOriginal) CargoRecords.Destroyed(__state); }
+        internal static void Postfix(int __state, bool __runOriginal) { if (__runOriginal) CargoRecords.Destroyed(__state); }
     }
 
-    // ---- Cargo value at sale (the game's prices x the cargo's condition) ----
-    // A shop's price (the game's base units; the shop converts it into local currency): an item the player sells x its
-    // condition; a wood plank bundle or a wood pallet on sale a share of what Kicia Bay's market asks for one lumber, from its own
-    // price report, rounded up (WoodPlanks.BundlePrice: EconomyOverhaul's shares since 2026-10-24, the user: the pallet, the vendors and
-    // their prices go into Tent and Plank; until then a bundle 1/10 of the shop's own market's ask).
-    [HarmonyPatch(typeof(Shopkeeper), "GetPrice")] internal static class ShopSaleValuePatch
+    internal static class ShopSaleValuePatch
     {
-        static void Postfix(Shopkeeper __instance, ShipItem item, ref int __result)
+        internal static void Postfix(Shopkeeper __instance, ShipItem item, ref int __result)
         {
             if (!item) return;
             if (item.sold) { __result = Mathf.RoundToInt(__result * CargoCondition.Factor(item)); return; }
             bool pallet = WoodPallets.IsPallet(item); if (!WoodPlanks.IsBundle(item) && !pallet) return;
             var economy = Fields.Get<IslandEconomy>(__instance, "economy"); var m = economy ? economy.GetComponent<IslandMarket>() : null;
-            int price = WoodPlanks.BundlePrice(m, pallet); if (price > 0) __result = price;
+            int price = BundlePrice(m, pallet); if (price > 0) __result = price;
+        }
+        internal static int BundlePrice(IslandMarket m, bool pallet = false)
+        {
+            if (!m) return 0;
+            var kicia = Port.ports != null && Rules.KiciaPort < Port.ports.Length && Port.ports[Rules.KiciaPort] ? Port.ports[Rules.KiciaPort].GetComponent<IslandMarket>() : null;
+            int lumber = LumberAsk(kicia ? kicia : m);
+            return lumber > 0 ? Rules.WoodShare(lumber, Rules.WoodHundredths(pallet, m.GetPortIndex())) : 0;
         }
         // The market's ask for one lumber: its own price report's buy price, or its current price when it has none.
         internal static int LumberAsk(IslandMarket m)
@@ -633,18 +650,92 @@ namespace TentandPlank
         static void Postfix(Mission __instance, ref int __result) { if (__result > 0) __result = Mathf.RoundToInt(__result * Delivery.Factor(__instance)); }
     }
 
-    // ---- Fragile cargo and the hints (from EconomyOverhaul's NewMission.cs, without missions) ----
-    public static partial class Rules
+    internal static class Hooks
     {
-        // The water hint's damage percent (CargoCondition.RefreshHint).
-        public static int WaterHintPercent(float health) => Mathf.RoundToInt(100 - Mathf.Clamp(health, 0, 100));
-        // Gems, sculptures and marble.
-        public static bool FragileGood(int good) => good == 20 || good == 34 || good == 55;
-        // A crate's impact damage 0-100 (0 intact): each counted hull hit adds the hull damage it added x 100 x 2.5.
-        public static float FragileDamage(float impact, float hullAdded) => Math.Min(100, Math.Max(0, impact) + Math.Max(0, hullAdded) * 250);
-        // The hint's "Cargo Damage" line counts up from 0% intact to 100% ruined (EconomyOverhaul's, 2026-10-16); the crack look
-        // follows the same rounded value.
-        public static int DamagePercent(float impact) => Mathf.RoundToInt(Mathf.Clamp(impact, 0, 100));
-        public static float IntactFactor(float impact) => (100 - Mathf.Clamp(impact, 0, 100)) / 100f;
+        [HarmonyPatch(typeof(CrateSealUI), "ShowUI")] internal static class CrateSealUIShowUI
+        {
+            static void Prefix() => UnbundleCratePatch.Prefix();
+        }
+        [HarmonyPatch(typeof(GoPointerButton), "OnAltActivate", new[] { typeof(GoPointer) })] internal static class GoPointerButtonOnAltActivate
+        {
+            static bool Prefix(GoPointerButton __instance, GoPointer activatingPointer) => TarpTiePatch.Prefix(__instance, activatingPointer);
+            static void Postfix(GoPointerButton __instance, GoPointer activatingPointer) { UnbundlePatch.Postfix(__instance, activatingPointer); PalletItemSnapPatch.Postfix(__instance, activatingPointer); }
+        }
+        [HarmonyPatch(typeof(GoPointer), "DropItem")] internal static class GoPointerDropItem
+        {
+            internal struct State { internal bool brace; internal ShipItem cargo; }
+            static bool Prefix(GoPointer __instance, out State __state)
+            {
+                __state = default;
+                bool run = PoleBraceDropPatch.Prefix(__instance, out __state.brace);
+                CargoPlacementPatch.Prefix(__instance, out __state.cargo);
+                return run;
+            }
+            static void Postfix(State __state) { PoleBraceDropPatch.Postfix(__state.brace); CargoPlacementPatch.Postfix(__state.cargo); }
+        }
+        [HarmonyPatch(typeof(GoPointer), "LateUpdate")] internal static class GoPointerLateUpdate
+        {
+            static void Prefix(GoPointer __instance) { PoleBracePointerPatch.Prefix(__instance); PoleLeanPointerPatch.Prefix(__instance); RodUnblockedDropPatch.Prefix(__instance); }
+            static void Postfix() => PoleBracePointerPatch.Postfix();
+            [HarmonyPostfix, HarmonyAfter(DeftHands.Guid)] static void PostfixKeys(GoPointer __instance) => PoleKeysPatch.Postfix(__instance);
+            [HarmonyPostfix] static void PostfixRest(GoPointer __instance) { PoleLeanPointerPatch.Postfix(); PalletPointerPatch.Postfix(__instance); TarpAimPatch.Postfix(__instance); }
+            static Exception Finalizer(Exception __exception) => PoleBracePointerPatch.Finalizer(__exception);
+        }
+        [HarmonyPatch(typeof(GoPointer), "PickUpItem")] internal static class GoPointerPickUpItem
+        {
+            static void Prefix(PickupableItem item) => CoverPickupPatch.Prefix(item);
+            [HarmonyAfter(DeftHands.Guid)] static void Postfix(PickupableItem item) => PoleDeftPickupPatch.Postfix(item);
+            [HarmonyPostfix] static void PostfixPack(GoPointer __instance, PickupableItem item) => PackHoldPatch.Postfix(__instance, item);
+        }
+        [HarmonyPatch(typeof(ItemRigidbody), "FixedUpdate")] internal static class ItemRigidbodyFixedUpdate
+        {
+            static bool Prefix(ItemRigidbody __instance) => PoleBraceStepPatch.Prefix(__instance);
+            static void Postfix(ItemRigidbody __instance) { PoleCarryStepPatch.Postfix(__instance); PalletCarryStepPatch.Postfix(__instance); }
+        }
+        [HarmonyPatch(typeof(LookUI), "ShowLookText")] internal static class LookUIShowLookText
+        {
+            static void Postfix(LookUI __instance, GoPointerButton button, TextMesh ___controlsText, TextMesh ___hintText)
+            {
+                PlankLookUIPatch.Postfix(__instance, button, ___controlsText, ___hintText);
+                RodPointedHintPatch.Postfix(__instance, button);
+                NailedCargoControlsPatch.Postfix(__instance, button, ___controlsText);
+                TarpKnotHint.Postfix(__instance, button, ___controlsText);
+            }
+        }
+        [HarmonyPatch(typeof(PrefabsDirectory), "Start")] internal static class PrefabsDirectoryStart
+        {
+            static void Prefix(PrefabsDirectory __instance) => PlankRegistrationPatch.Prefix(__instance);
+        }
+        [HarmonyPatch(typeof(SaveablePrefab), "Load")] internal static class SaveablePrefabLoad
+        {
+            static void Postfix(SaveablePrefab __instance) { PlankLoadPatch.Postfix(__instance); CargoLoadPatch.Postfix(__instance); }
+        }
+        [HarmonyPatch(typeof(ShipItem), "DestroyItem")] internal static class ShipItemDestroyItem
+        {
+            static void Prefix(ShipItem __instance, out int __state)
+            {
+                RetireCargoRecordPatch.Prefix(__instance, out __state);
+                CoverRemovePatch.Prefix(__instance);
+            }
+            [HarmonyPrefix, HarmonyPriority(Priority.Last)]
+            static void PrefixLast(ShipItem __instance, bool __runOriginal) { PoleRemovePatch.Prefix(__instance, __runOriginal); PalletRemovePatch.Prefix(__instance, __runOriginal); }
+            static void Postfix(int __state, bool __runOriginal) => RetireCargoRecordPatch.Postfix(__state, __runOriginal);
+        }
+        [HarmonyPatch(typeof(ShipItemHammer), "OnAltActivate", new Type[0])] internal static class ShipItemHammerOnAltActivate
+        {
+            [HarmonyPrefix, HarmonyPriority(Priority.First), HarmonyBefore("com.dizzy.sailwind.nudge")]
+            static void PrefixFirst(ShipItemHammer __instance, out ShipItem __state) => TarpUnnailPatch.Prefix(__instance, out __state);
+            static bool Prefix(ShipItemHammer __instance, bool __runOriginal) => PlankHammerPatch.Prefix(__instance, __runOriginal);
+            static void Postfix(ShipItem __state) => TarpUnnailPatch.Postfix(__state);
+        }
+        [HarmonyPatch(typeof(ShipItem), "OnPickup")] internal static class ShipItemOnPickup
+        {
+            static void Prefix(ShipItem __instance) { PolePickupPatch.Prefix(__instance); PalletPickupPatch.Prefix(__instance); }
+            static void Postfix(ShipItem __instance) { PlankPickupPatch.Postfix(__instance); PolePickupPatch.Postfix(__instance); CargoPickupPatch.Postfix(__instance); }
+        }
+        [HarmonyPatch(typeof(Shopkeeper), "GetPrice")] internal static class ShopkeeperGetPrice
+        {
+            static void Postfix(Shopkeeper __instance, ShipItem item, ref int __result) { ShopSaleValuePatch.Postfix(__instance, item, ref __result); OpenedCargoShopPatch.Postfix(item, ref __result); }
+        }
     }
 }
