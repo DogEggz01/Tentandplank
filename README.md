@@ -70,14 +70,18 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - Plank's price is tied to port's lumber price. So it will be more expansive in GRC, FA and DC.
 - If you remove the plank, it's hammering progress will be reset
 - If the lumber is wet, you will get less plank, depends on how wet it is.
+### Placement mode for plank
 - You can press H to change plank into placement mode.
 - Under this mode you it will attached one end at where you aimed, scrolling mouse wheel will rotate at the attached point.
+- Hold Q/E and scrolling mouse wheel can to other 2 kinds of rotation.
 - Under placement mode, you can change size of plank.
   - Press Q/E to change length, O/L to change width, I/K to change the thickness. You can still adjust it's dimension after attached.
 - All wall attachtable item can attach to nailed wood plank, including other plank.
 - If nailed the item on plank, when you pick up theplank it will stay on it.
 - If you didn't nail the item, it will be drop when picked up
 - When there is item nailed on the plank, you cannot change it's size.
+- Plank will act as table when it comes to placing small items.
+- In configurator you can select the texture and color of the plank, press R on plank to change it's color/texture.
 ## Canvas pack for rain shelter
 <img width="1536" height="864" alt="image" src="https://github.com/user-attachments/assets/544e796a-4dce-4e3e-b087-f69c2185ec88" />
 
@@ -122,8 +126,10 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
   - To fend, aim the pole at any surface, when it touch something it will automatically fend for you.
     - At 8m long (longest length for a single pole), you can stop a ship running at 6 knots toward the solid things.
   - To punt, aim your pole at sea bed and press F like you push the ship.
+- Press P to enter Punting mode, unlike in bracing mode, you can just press Q to punt forwad and E to punt backward. No need to look at the sea bed.
 - Under bracing mode, pressing F won't drop the pole, pressing T (throw button) still drop it.
 - If you nailed a pole on another pole, the extra length can be used for push/fend/punt also.
+- In configurator you can select the texture and color of the pole, press R on pole to change it's color/texture.
 ## Wood pallet
 <img width="3840" height="2160" alt="2088AB~1" src="https://github.com/user-attachments/assets/9037ba22-7def-4f00-ad57-8f220f9446b4" />
 
@@ -151,7 +157,7 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - Blue outline for wet cargo: toggle on/off.
 - Yellow outline for drying cargo: toggle on/off
 - Plank hammer time: 0s - 20s. Default 20s.
-- Plank repair amount: fixing fee equivelent(default) or x% per plank(slider).
-- Plank/pole dimension adjustment hotkey change
-- Plank/pole weight hint: Default off.
-
+- Plank/pole's weight: select weight per unit (still scale with dimension)
+- Plank/pole 's texture and color
+- Ignore nailing for snapping cargo on pallet
+- Ignore nailing to transport cargo with pallet
