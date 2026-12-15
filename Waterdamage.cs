@@ -1004,7 +1004,7 @@ namespace TentandPlank
     {
         static void Postfix(SaveablePrefab __instance)
         {
-            while (World.Cargo.ContainsKey(__instance.instanceId) || World.Removed.Contains(__instance.instanceId) || CargoCondition.Delivered(__instance.instanceId))
+            while (World.Cargo.ContainsKey(__instance.instanceId) || World.Removed.Contains(__instance.instanceId) || CargoCondition.Delivered(__instance.instanceId) || WoodEntry.WoodCuts.Recorded(__instance.instanceId))
             {
                 int id = UnityEngine.Random.Range(1, int.MaxValue);
                 if (SaveablePrefab.existingInstanceIds == null || !SaveablePrefab.existingInstanceIds.Contains(id)) __instance.instanceId = id;

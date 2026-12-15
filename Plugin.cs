@@ -20,10 +20,11 @@ namespace TentandPlank
     [BepInPlugin(Guid, "Tent and Plank", Version)]
     [BepInIncompatibility("DogEggz.EconomyOverhaul")]
     [BepInDependency(CustomShipPaintCompat.Guid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(DeftHands.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "DogEggz.TentandPlank";
-        public const string Version = "1.1.9";
+        public const string Version = "1.1.10";
         internal const string Namespace = "TentandPlank";
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -39,6 +40,7 @@ namespace TentandPlank
                 harmony.PatchAll(typeof(Plugin).Assembly);
                 try { CustomShipPaintCompat.Install(harmony, "planks and poles"); }
                 catch (Exception e) { Logger.LogWarning("Custom Ship Paint compatibility unavailable: " + e.Message); }
+                DeftHands.Start(BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(DeftHands.Guid, out var deftHands) ? deftHands : null);
                 Logger.LogInfo("Tent and Plank " + Version + " loaded.");
             }
             catch (Exception e)
@@ -101,7 +103,7 @@ namespace TentandPlank
         internal static ConfigEntry<bool> ShowRodWeight;
         internal static bool RodWeightShown => ShowRodWeight?.Value ?? false;
         internal static ConfigEntry<float> PlankWeight, PoleWeight;
-        internal static ConfigEntry<bool> PalletNailToSnap, CargoNailToMove, JoinSideBySide;
+        internal static ConfigEntry<bool> PalletNailToSnap, CargoNailToMove;
         internal enum PlankCount { FeeEquivalent, FixedHalfPercent }
         internal static ConfigEntry<int> HammerTime;
         internal static ConfigEntry<PlankCount> PlanksNeeded;
@@ -185,21 +187,25 @@ namespace TentandPlank
                 "Hull impacts damage fragile cargo. Off: damage pauses.");
             CargoDamageHint = config.Bind("Cargo", "Show cargo damage percentage", true,
                 "Show fragile cargo's damage (0% to 100%) in its hint.");
-            ConfigEntry<KeyboardShortcut> Key(string section, string key, KeyCode code, string shown, int order, string tip) =>
-                config.Bind(section, key, new KeyboardShortcut(code), new ConfigDescription(tip, null, new ConfigurationManagerAttributes { DispName = shown, Order = order }));
-            BraceKey = Key("Wood pole", "Brace key", KeyCode.H, "Brace key", 6, "Brace a held pole; with the pick-up key it pushes boats, docks or the sea bed.");
-            PoleLongerKey = Key("Wood pole", "Longer key", KeyCode.Q, "Increase length", 5, "Lengthen a held or attached (not nailed) pole by 0.1 m. With the mouse wheel: lean it.");
-            PoleShorterKey = Key("Wood pole", "Shorter key", KeyCode.E, "Decrease length", 4, "Shorten a held or attached (not nailed) pole by 0.1 m.");
-            PoleThickerKey = Key("Wood pole", "Thicker key", KeyCode.O, "Increase thickness", 3, "Thicken a held or attached (not nailed) pole.");
-            PoleThinnerKey = Key("Wood pole", "Thinner key", KeyCode.L, "Decrease thickness", 2, "Thin a held or attached (not nailed) pole.");
-            PuntKey = Key("Wood pole", "Punt mode key", KeyCode.P, "Punt mode key", 1, "Hold a pole upright to punt: Q forward, R back.");
-            SnapKey = Key("Wood pole", "Snap key", KeyCode.LeftShift, "Snap key", 1, "Hold to snap a plank or pole you place to a placed one beside it or end to end.");
-            PlankLongerKey = Key("Wood plank", "Longer key", KeyCode.Q, "Increase length", 6, "Lengthen a plank being placed or attached (not nailed) by 0.1 m.");
-            PlankShorterKey = Key("Wood plank", "Shorter key", KeyCode.E, "Decrease length", 5, "Shorten a plank being placed or attached (not nailed) by 0.1 m.");
-            PlankWiderKey = Key("Wood plank", "Wider key", KeyCode.O, "Increase width", 4, "Widen a plank being placed or attached (not nailed) by 0.05 m.");
-            PlankNarrowerKey = Key("Wood plank", "Narrower key", KeyCode.L, "Decrease width", 3, "Narrow a plank being placed or attached (not nailed) by 0.05 m.");
-            PlankThickerKey = Key("Wood plank", "Thicker key", KeyCode.I, "Increase thickness", 2, "Thicken a plank being placed or attached (not nailed) by 0.05 m.");
-            PlankThinnerKey = Key("Wood plank", "Thinner key", KeyCode.K, "Decrease thickness", 1, "Thin a plank being placed or attached (not nailed) by 0.05 m.");
+            KeyPanel.Clear();
+            ConfigEntry<KeyboardShortcut> Key(string section, string key, KeyCode code, string shown, string tip) =>
+                KeyPanel.Add(config.Bind(section, key, new KeyboardShortcut(code), new ConfigDescription(tip, null, new ConfigurationManagerAttributes { DispName = shown, Browsable = false })), shown);
+            BraceKey = Key("Wood pole", "Brace key", KeyCode.H, "Brace key", "Brace a held pole; with the pick-up key it pushes boats, docks or the sea bed.");
+            PoleLongerKey = Key("Wood pole", "Longer key", KeyCode.Q, "Increase length", "Lengthen a held or attached (not nailed) pole by 0.1 m. With the mouse wheel: lean it.");
+            PoleShorterKey = Key("Wood pole", "Shorter key", KeyCode.E, "Decrease length", "Shorten a held or attached (not nailed) pole by 0.1 m.");
+            PoleThickerKey = Key("Wood pole", "Thicker key", KeyCode.O, "Increase thickness", "Thicken a held or attached (not nailed) pole.");
+            PoleThinnerKey = Key("Wood pole", "Thinner key", KeyCode.L, "Decrease thickness", "Thin a held or attached (not nailed) pole.");
+            PuntKey = Key("Wood pole", "Punt mode key", KeyCode.P, "Punt mode key", "Hold a pole upright to punt: Q forward, R back.");
+            SnapKey = Key("Wood pole", "Snap key", KeyCode.LeftShift, "Snap key", "Hold to snap a plank or pole you place to a placed one beside it or end to end.");
+            PlankLongerKey = Key("Wood plank", "Longer key", KeyCode.Q, "Increase length", "Lengthen a plank being placed or attached (not nailed) by 0.1 m.");
+            PlankShorterKey = Key("Wood plank", "Shorter key", KeyCode.E, "Decrease length", "Shorten a plank being placed or attached (not nailed) by 0.1 m.");
+            PlankWiderKey = Key("Wood plank", "Wider key", KeyCode.O, "Increase width", "Widen a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankNarrowerKey = Key("Wood plank", "Narrower key", KeyCode.L, "Decrease width", "Narrow a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankThickerKey = Key("Wood plank", "Thicker key", KeyCode.I, "Increase thickness", "Thicken a plank being placed or attached (not nailed) by 0.05 m.");
+            PlankThinnerKey = Key("Wood plank", "Thinner key", KeyCode.K, "Decrease thickness", "Thin a plank being placed or attached (not nailed) by 0.05 m.");
+            config.Bind("Key bindings", "Key bindings", "", new ConfigDescription(
+                "Show or hide the mod's keys.",
+                null, new ConfigurationManagerAttributes { CustomDrawer = KeyPanel.Draw, HideDefaultButton = true, HideSettingName = true }));
             ShowRodWeight = config.Bind("Wood pole", "Show pole and plank weight", false,
                 "Show a held pole's or plank's weight.");
             PoleTexture = config.Bind("Wood pole", "Pole texture", Rules.PlankDefault, new ConfigDescription("", null, new ConfigurationManagerAttributes { CustomDrawer = PlankLooks.DrawPoleTexture }));
@@ -227,8 +233,6 @@ namespace TentandPlank
             PoleWeight = config.Bind("Wood pole", "Pole weight", Rules.PoleLbPerMetre, new ConfigDescription(
                 "Weight per meter of pole. Thicker poles weigh more.",
                 new AcceptableValueRange<float>(Rules.WoodLeast, Rules.PoleWeightMost), new ConfigurationManagerAttributes { CustomDrawer = WoodWeights.DrawPole }));
-            JoinSideBySide = config.Bind("Wood plank", "Join side by side", true,
-                "Pick up planks or poles nailed side by side together.");
             PlankWeight.SettingChanged += (s, e) => WoodWeights.Changed();
             PoleWeight.SettingChanged += (s, e) => WoodWeights.Changed();
             PalletNailToSnap = config.Bind("Wood pallet", "Pallet must be nailed to snap cargo", true,
@@ -253,7 +257,61 @@ namespace TentandPlank
             TarpColours.ReadOld();
         }
     }
-    internal sealed class ConfigurationManagerAttributes { public Action<ConfigEntryBase> CustomDrawer; public bool? HideDefaultButton; public bool? Browsable; public string DispName; public int? Order; }
+    internal sealed class ConfigurationManagerAttributes { public Action<ConfigEntryBase> CustomDrawer; public bool? HideDefaultButton; public bool? HideSettingName; public bool? Browsable; public string DispName; public int? Order; }
+
+    internal static class KeyPanel
+    {
+        private static readonly List<KeyValuePair<GUIContent, ConfigEntry<KeyboardShortcut>>> rows = new List<KeyValuePair<GUIContent, ConfigEntry<KeyboardShortcut>>>();
+        private static ConfigEntry<KeyboardShortcut> waiting;
+        private static KeyCode[] codes;
+        private static bool open;
+        internal static IEnumerable<string> Rows => rows.Select(r => r.Value.Definition.Section + ": " + r.Key.text);
+        internal static void Clear() { rows.Clear(); waiting = null; }
+        internal static ConfigEntry<KeyboardShortcut> Add(ConfigEntry<KeyboardShortcut> entry, string shown)
+        {
+            rows.Add(new KeyValuePair<GUIContent, ConfigEntry<KeyboardShortcut>>(new GUIContent(shown, entry.Description.Description), entry));
+            return entry;
+        }
+        internal static void Draw(ConfigEntryBase entry)
+        {
+            bool shown = open; string section = null;
+            GUILayout.BeginVertical();
+            if (GUILayout.Button(shown ? "[-] Key bindings" : "[+] Key bindings", GUILayout.ExpandWidth(true))) { open = !shown; waiting = null; }
+            if (shown)
+                foreach (var row in rows)
+                {
+                    if (row.Value.Definition.Section != section) GUILayout.Label(section = row.Value.Definition.Section);
+                    Row(row.Key, row.Value);
+                }
+            GUILayout.EndVertical();
+        }
+        private static void Row(GUIContent name, ConfigEntry<KeyboardShortcut> key)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(name, GUILayout.Width(160));
+            if (waiting == key)
+            {
+                GUILayout.Label("Press a key", GUILayout.ExpandWidth(true));
+                GUIUtility.keyboardControl = -1;
+                if (GUILayout.Button("Cancel", GUILayout.ExpandWidth(false))) waiting = null;
+                else if (Event.current.type == EventType.Repaint) Read(key);
+            }
+            else
+            {
+                if (GUILayout.Button(key.Value.ToString(), GUILayout.ExpandWidth(true))) waiting = key;
+                if (GUILayout.Button("Clear", GUILayout.ExpandWidth(false))) key.Value = KeyboardShortcut.Empty;
+                if (GUILayout.Button("Reset", GUILayout.ExpandWidth(false))) key.Value = (KeyboardShortcut)key.DefaultValue;
+            }
+            GUILayout.EndHorizontal();
+        }
+        private static void Read(ConfigEntry<KeyboardShortcut> key)
+        {
+            var input = UnityInput.Current;
+            if (codes == null) codes = input.SupportedKeyCodes.Where(c => c != KeyCode.None && c != KeyCode.Mouse0).ToArray();
+            foreach (var code in codes)
+                if (input.GetKeyUp(code)) { key.Value = new KeyboardShortcut(code, codes.Where(c => input.GetKey(c)).ToArray()); waiting = null; return; }
+        }
+    }
 
     internal static class Notice
     {
@@ -471,23 +529,24 @@ namespace TentandPlank
     }
     [HarmonyPatch(typeof(StartMenu), "StartNewGame")] internal static class NewGamePatch
     {
-        static void Prefix() => World.Reset();
+        static void Prefix() { World.Reset(); WoodCuts.Reset(); }
         static void Postfix() { World.Ready = true; }
     }
     [HarmonyPatch(typeof(SaveLoadManager), "LoadGame")] internal static class BeginLoadPatch
     {
-        static void Prefix() { World.Reset(); World.Loading = true; }
+        static void Prefix() { World.Reset(); WoodCuts.Reset(); World.Loading = true; }
         static void Postfix() { World.Loading = false; }
     }
     [HarmonyPatch(typeof(SaveLoadManager), "SaveModData")] internal static class SavePatch
     {
         static void Prefix()
         {
+            WoodCuts.Save();
             try { World.Save(); }
             catch (Exception e) { Plugin.Log.LogError("Tent and Plank data not saved (the save's previous copy is kept). " + e); World.KeepLastGood(); }
         }
     }
-    [HarmonyPatch(typeof(SaveLoadManager), "LoadModData")] internal static class LoadPatch { static void Postfix() => World.Load(); }
+    [HarmonyPatch(typeof(SaveLoadManager), "LoadModData")] internal static class LoadPatch { static void Postfix() { WoodCuts.Load(); World.Load(); } }
 
     internal static class CargoRecords
     {
@@ -619,15 +678,13 @@ namespace TentandPlank
         }
         [HarmonyPatch(typeof(GoPointer), "DropItem")] internal static class GoPointerDropItem
         {
-            internal struct State { internal bool brace; internal ShipItem cargo; }
-            static bool Prefix(GoPointer __instance, out State __state)
+            static bool Prefix(GoPointer __instance, out ShipItem __state)
             {
-                __state = default;
-                bool run = PoleBraceDropPatch.Prefix(__instance, out __state.brace);
-                CargoPlacementPatch.Prefix(__instance, out __state.cargo);
+                bool run = PoleBraceDropPatch.Prefix(__instance);
+                CargoPlacementPatch.Prefix(__instance, out __state);
                 return run;
             }
-            static void Postfix(State __state) { PoleBraceDropPatch.Postfix(__state.brace); CargoPlacementPatch.Postfix(__state.cargo); }
+            static void Postfix(ShipItem __state) => CargoPlacementPatch.Postfix(__state);
         }
         [HarmonyPatch(typeof(GoPointer), "LateUpdate")] internal static class GoPointerLateUpdate
         {
@@ -640,8 +697,7 @@ namespace TentandPlank
         [HarmonyPatch(typeof(GoPointer), "PickUpItem")] internal static class GoPointerPickUpItem
         {
             static void Prefix(PickupableItem item) => CoverPickupPatch.Prefix(item);
-            [HarmonyAfter(DeftHands.Guid)] static void Postfix(PickupableItem item) => PoleDeftPickupPatch.Postfix(item);
-            [HarmonyPostfix] static void PostfixPack(GoPointer __instance, PickupableItem item) => PackHoldPatch.Postfix(__instance, item);
+            static void Postfix(GoPointer __instance, PickupableItem item) => PackHoldPatch.Postfix(__instance, item);
         }
         [HarmonyPatch(typeof(IslandMarketWarehouseArea), "IsGoodValid")] internal static class IslandMarketWarehouseAreaIsGoodValid
         {
@@ -704,6 +760,10 @@ namespace TentandPlank
         {
             static void Prefix(ShipItem __instance) { PolePickupPatch.Prefix(__instance); PalletPickupPatch.Prefix(__instance); }
             static void Postfix(ShipItem __instance) { PlankPickupPatch.Postfix(__instance); PolePickupPatch.Postfix(__instance); CargoPickupPatch.Postfix(__instance); }
+        }
+        [HarmonyPatch(typeof(StartMenu), "LateUpdate")] internal static class StartMenuLateUpdate
+        {
+            static bool Prefix(bool __runOriginal) => PlankViewEscapePatch.Prefix(__runOriginal);
         }
         [HarmonyPatch(typeof(Shopkeeper), "GetPrice")] internal static class ShopkeeperGetPrice
         {
