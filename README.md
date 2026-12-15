@@ -83,6 +83,8 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - Plank will act as table when it comes to placing small items.
 - In configurator you can select the texture and color of the plank, press R on plank to change it's color/texture.
 ### Carpenter work
+<img width="3840" height="2160" alt="20A5B7~1" src="https://github.com/user-attachments/assets/950a1e7e-0399-470a-81fc-7922be69f6df" />
+
 - You can use charting tool on plank/pole to draw line on it
 - Add new UI when enter charting tool on plank (don't work on map), where you can select drawing mode, angle step, snapping, cut depth
   - Drawing mode: Straight line, Curve, Compass Radius, Free Hand, Ball.
