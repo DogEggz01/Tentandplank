@@ -73,17 +73,29 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 ### Placement mode for plank
 - You can press H to change plank into placement mode.
 - Under this mode you it will attached one end at where you aimed, scrolling mouse wheel will rotate at the attached point.
-- Hold Q/E and scrolling mouse wheel can to other 2 kinds of rotation.
-- Under placement mode, you can change size of plank.
+- Hold Q/E and scrolling mouse wheel can do other 2 kinds of rotation.
+- Under placement mode, you can change size and shap of plank.
   - Press Q/E to change length, O/L to change width, I/K to change the thickness. You can still adjust it's dimension after attached.
+  - Press T to start assigning the area you want to bent, press again to confirm, then scroll mouse wheel to bend it.
+  - Holding Q/E while scrolling to bent it other way.
+  - After bent, press T again to confrim the bent.
+  - Benting also apply to poles (see below pole section)
 - All wall attachtable item can attach to nailed wood plank, including other plank.
-- If nailed the item on plank, when you pick up theplank it will stay on it.
+- Hold Shift will enter Snap mode, let you attached plank onto each other more easily
+- After plank is attached on other bent plank, hold SHIFT and scroll mouse wheel will make plank auto bent to match attached plank's bent angle
+- If nailed the item on plank, when you pick up the plank it will stay on it.
 - If you didn't nail the item, it will be drop when picked up
 - When there is item nailed on the plank, you cannot change it's size.
 - Plank will act as table when it comes to placing small items.
 - In configurator you can select the texture and color of the plank, press R on plank to change it's color/texture.
+### Grouping
+- When holding hammer, Press Q to assign plank/pole as grouping candidate. After done, press E to group all candidate into one group
+  - Each candidate need to touch each other, or else grouping will fail
+- Grouped plank/pole will be picked up together. Pressing Q on individual plank/pole can take that plank/pole our of group
+- Aim at individual plank/pole with hammer and press Q again will remove it from the group
+- If said plank/pole is the connecting part of the group, it will make group split from the removed plank.
 ### Carpenter work
-<img width="3840" height="2160" alt="20A5B7~1" src="https://github.com/user-attachments/assets/950a1e7e-0399-470a-81fc-7922be69f6df" />
+<img width="3840" height="2160" alt="20A5B7~1" src="https://github.com/user-attachments/assets/dcf2865c-90cb-4cd7-8843-1cbf5b48706c" />
 
 - You can use charting tool on plank/pole to draw line on it
 - Add new UI when enter charting tool on plank (don't work on map), where you can select drawing mode, angle step, snapping, cut depth
@@ -91,35 +103,12 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
   - Angle step: how much angle you will move when you pan your pen
   - Edge Snapping: Snap at plank/poles edge and drawing line's end
   - Cut Depth: How deep this will cut.
-- Aside from normal camera operating in charting kit mode, you can also change the angle you look at plank by holding Q and pan the camera.
+- You can change the angle of charting tool camera by holding Q and pan the camera.
+- Right click on line to erase it.
 - After draw on the plank, exit the charting UI, and you can use Hatchet to cut off the part you just mark.
   - When aiming with Hatchet, the green part is the one will be cut off
   - The part cutting off will just disappeared
-## Canvas pack for rain shelter
-<img width="1536" height="864" alt="image" src="https://github.com/user-attachments/assets/544e796a-4dce-4e3e-b087-f69c2185ec88" />
-
-- Canvas pack now sold at every vendor that also sell oakum. You also start with one old canvas pack that only last for 2 days.
-- When holding the pack, you can aim at ship's fixed surface and line(shroud/stay), or any item you hammered on board, it will show green shadow as tying spot.
-- Press R to set the tying spot of the tarp(minimum 3), then press E to make the tarp.
-- Order of assigning spot matter, rope will be run through according to your order, this is made so you can make irregular shape.
-- If you misclick, drop the pack will reset the spots.
-- All tying spots need to be either on land or on ship.
-- If you unnailed the item that is tied to tarp, it will drop and goes back to canvas pack.
-- To take off the tarp, go to one of the corner and press R. You will get the canvas pack back.
-- Tarp will act like full cover, protecting it from rain, but also prevent it from drying. Partial cover/drying work like before.
-- Tarp also provide rain water intake reduction like ship superstructure.
-- You can reach the maximum 20% reduction when your tarp is same size as Junk canvas cover.
-- Multiple tarp share the 20% maximum limit. Tarp underdeck won't provide the reduction.
-- Tarp have 10 in game days lifespan, it will become darker overtime, on 10th day, it will be torn and stop provide cover.
-  - Taking out the torn tarp won't produce the canvas pack.
-  - Tarp in Canvas pack won't progress their lifespan, you can keep it forever
-- Tarp you left on other ship will still progress their lifespan, remember to take it down if you want to go sail other ship!
-- You can repair tarp by using another canvas pack. Hold the canvas pack, aim at 1 of the corner and press R.
-- In configurator you can select color you want(vanilla sail color), press **R** at tarp knot's to change to configurator selected color.
-- Each Tarp can be apply color separately 
-- Custom Color option offered. You can input the Hexcode in Configurator to make custom color for your tarp.
-- If just press R at tarp knot without manually select any color in configurator, it will just cycle to next color with every press.
-
+- Newly cut plank will have collision and weight ma
 ## Wood pole
 <img width="3840" height="2160" alt="20E978~1" src="https://github.com/user-attachments/assets/76e1bdbb-07ce-415f-9337-56bec8d42296" />
 
@@ -142,6 +131,7 @@ Difference is that Water damage, impact damage and tarp wearing is default off. 
 - Press P to enter Punting mode, unlike in bracing mode, you can just press Q to punt forwad and E to punt backward. No need to look at the sea bed.
 - Under bracing mode, pressing F won't drop the pole, pressing T (throw button) still drop it.
 - If you nailed a pole on another pole, the extra length can be used for push/fend/punt also.
+  - You can hold SHIFT to enter snap mode for easier pole extension.
 - In configurator you can select the texture and color of the pole, press R on pole to change it's color/texture.
 ## Wood pallet
 <img width="3840" height="2160" alt="2088AB~1" src="https://github.com/user-attachments/assets/9037ba22-7def-4f00-ad57-8f220f9446b4" />
