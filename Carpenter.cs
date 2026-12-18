@@ -6,7 +6,7 @@ using System.Linq;
 using HarmonyLib;
 using UnityEngine;
 
-namespace EconomyOverhaul
+namespace TentandPlank
 {
     public static partial class Rules
     {
@@ -298,25 +298,36 @@ namespace EconomyOverhaul
 
         public const int ShapePlankViews = 3, ShapePoleViews = 5, ShapeCellCap = 16, ShapeGridMost = 48;
         public const float ShapeMerge = 1e-5f, ShapeAreaLeast = 1e-8f, ShapeVolumeLeast = 1e-10f, ShapePlaneGap = 2e-6f, ShapeGridGap = 1e-3f;
-        public const string ShapeVersion = "v3", ShapeThroughVersion = "v2", ShapeLocked = "Marked before a cut";
+        public const string ShapeVersion = "v3", ShapeThroughVersion = "v2", ShapeBentVersion = "v4", ShapeLocked = "Marked before a cut", BendStraightFirst = "Straighten it first";
+        public const int BendMost = 8, BendMostSlices = 24, BendPartCap = 16, BendCutPartCap = 32;
+        public const float BendMostAngle = 180, BendAngleGap = .01f, BendNotch = 3, BendGrid = .05f, BendOverlap = 1e-4f, BendChord = .003f, BendWring = .005f, BendPartChord = .01f, BendPartMost = .64f;
+        public const float BendSharpLeast = .01f, BendReach = 4, BendLine = .004f, BendTintLift = .001f, BendLineLift = .002f, BendFloatStep = .25f, BendFlatTie = 1e-3f, BendTarpStep = .001f;
+        public const int BendFloatLeast = 3, BendFloatMost = 16;
+        public const string BendTooShort = "Too short to bend more", BendTooMany = "At most 8 bends", BendFixedPlank = "Bend fixed: things on the plank", BendFixedPole = "Bend fixed: things on the pole";
         public const int ShapeBallRound = 24, ShapeBallLeast = 6;
         public const float ShapeFloorGap = 1e-4f;
         public static readonly float[] ShapeColliderSteps = { .01f, .02f, .04f, .08f, .16f };
         public struct ShapeMark { public int view, side, colour; public Vector2[] path; public bool deep, ball; public float floor, radius; public Vector3 centre; }
         public struct ShapeChop { public Vector3 at; public int marks; }
+        public struct ShapeBend { public float from, length, flat, side, twist; public int slices; public float End => from + length; }
         public sealed class ShapeRecord
         {
             public int id; public bool pole; public float length, width, thick;
             public readonly List<ShapeMark> marks = new List<ShapeMark>();
             public readonly List<ShapeChop> chops = new List<ShapeChop>();
-            public int edits;
+            public readonly List<ShapeBend> bends = new List<ShapeBend>();
+            public float along, exact; public Vector2 across;
+            public int edits, bendEdits;
             public bool Cut => chops.Count > 0;
+            public bool Bent => bends.Count > 0;
+            public bool Shaped => chops.Count > 0 || bends.Count > 0;
+            public bool Placed => along != 0 || across.x != 0 || across.y != 0 || exact != 0;
             public int Views => pole ? ShapePoleViews : ShapePlankViews;
             public int Locked { get { int k = 0; foreach (var c in chops) if (c.marks > k) k = c.marks; return k; } }
             public ShapeRecord Copy(int newId)
             {
-                var r = new ShapeRecord { id = newId, pole = pole, length = length, width = width, thick = thick };
-                r.marks.AddRange(marks); r.chops.AddRange(chops); return r;
+                var r = new ShapeRecord { id = newId, pole = pole, length = length, width = width, thick = thick, along = along, across = across, exact = exact };
+                r.marks.AddRange(marks); r.chops.AddRange(chops); r.bends.AddRange(bends); return r;
             }
         }
         public struct ShapeView
@@ -1027,10 +1038,11 @@ namespace EconomyOverhaul
         private static void ShapeVector(System.Text.StringBuilder sb, Vector3 v) => sb.Append(CutNumber(v.x)).Append(' ').Append(CutNumber(v.y)).Append(' ').Append(CutNumber(v.z));
         public static string ShapeWrite(IEnumerable<ShapeRecord> records)
         {
-            var sb = new System.Text.StringBuilder(ShapeVersion);
+            bool bent = false; foreach (var r in records) if (r != null && r.Bent) { bent = true; break; }
+            var sb = new System.Text.StringBuilder(bent ? ShapeBentVersion : ShapeVersion);
             foreach (var r in records)
             {
-                if (r == null || r.id <= 0 || r.marks.Count == 0 && r.chops.Count == 0) continue;
+                if (r == null || r.id <= 0 || r.marks.Count == 0 && r.chops.Count == 0 && r.bends.Count == 0) continue;
                 sb.Append('|').Append(r.id.ToString(CultureInfo.InvariantCulture)).Append(',').Append(r.pole ? '1' : '0').Append(',').Append(CutNumber(r.length)).Append(',')
                     .Append(CutNumber(r.width)).Append(',').Append(CutNumber(r.thick)).Append(';');
                 for (int i = 0; i < r.chops.Count; i++) { if (i > 0) sb.Append(' '); ShapeVector(sb, r.chops[i].at); sb.Append(' ').Append(r.chops[i].marks.ToString(CultureInfo.InvariantCulture)); }
@@ -1042,6 +1054,11 @@ namespace EconomyOverhaul
                     if (m.deep) sb.Append(CutNumber(m.floor));
                     sb.Append(','); CutPoints(sb, m.path);
                 }
+                if (!bent) continue;
+                foreach (var k in r.bends)
+                    sb.Append(";k,").Append(CutNumber(k.from)).Append(',').Append(CutNumber(k.length)).Append(',').Append(CutNumber(k.flat)).Append(',').Append(CutNumber(k.side)).Append(',')
+                        .Append(CutNumber(k.twist)).Append(',').Append(k.slices.ToString(CultureInfo.InvariantCulture));
+                if (r.Bent && r.Placed) sb.Append(";a,").Append(CutNumber(r.along)).Append(',').Append(CutNumber(r.across.x)).Append(',').Append(CutNumber(r.across.y)).Append(',').Append(CutNumber(r.exact));
             }
             return sb.ToString();
         }
@@ -1051,7 +1068,7 @@ namespace EconomyOverhaul
             if (string.IsNullOrEmpty(text)) return result;
             var records = text.Split('|');
             if (records[0] == CutVersion) { older = true; return result; }
-            bool depths = records[0] == ShapeVersion;
+            bool bent = records[0] == ShapeBentVersion, depths = bent || records[0] == ShapeVersion;
             if (!depths && records[0] != ShapeThroughVersion) throw new InvalidDataException("Unknown shape record version " + records[0]);
             for (int i = 1; i < records.Length; i++)
             {
@@ -1060,9 +1077,12 @@ namespace EconomyOverhaul
                 if (head.Length != 5 || !int.TryParse(head[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0 || result.ContainsKey(id) || head[1] != "0" && head[1] != "1")
                     throw new InvalidDataException("Bad shape record head");
                 var r = new ShapeRecord { id = id, pole = head[1] == "1", length = CutFloat(head[2]), width = CutFloat(head[3]), thick = CutFloat(head[4]) };
-                if (r.length <= 0 || r.width <= 0 || r.thick <= 0 || fields.Length - 2 > CutMaxMarks) throw new InvalidDataException("Bad shape record sizes or marks");
+                if (r.length <= 0 || r.width <= 0 || r.thick <= 0) throw new InvalidDataException("Bad shape record sizes");
                 for (int k = 2; k < fields.Length; k++)
                 {
+                    if (bent && fields[k].StartsWith("k,", StringComparison.Ordinal)) { r.bends.Add(ShapeReadBend(fields[k])); continue; }
+                    if (bent && fields[k].StartsWith("a,", StringComparison.Ordinal)) { ShapeReadPlace(fields[k], r); continue; }
+                    if (r.marks.Count >= CutMaxMarks) throw new InvalidDataException("Too many shape marks");
                     if (depths && fields[k].StartsWith("b,", StringComparison.Ordinal)) { r.marks.Add(ShapeReadBall(fields[k], r.Views)); continue; }
                     int count = depths ? 5 : 4; var m = fields[k].Split(new[] { ',' }, count);
                     if (m.Length != count || !int.TryParse(m[0], NumberStyles.None, CultureInfo.InvariantCulture, out int view) || view >= r.Views || m[1] != "1" && m[1] != "-1"
@@ -1082,10 +1102,33 @@ namespace EconomyOverhaul
                         r.chops.Add(new ShapeChop { at = new Vector3(CutFloat(c[k]), CutFloat(c[k + 1]), CutFloat(c[k + 2])), marks = before });
                     }
                 }
-                if (r.marks.Count == 0 && r.chops.Count == 0) throw new InvalidDataException("An empty shape record");
+                if (r.marks.Count == 0 && r.chops.Count == 0 && r.bends.Count == 0) throw new InvalidDataException("An empty shape record");
+                if (r.bends.Count > BendMost) throw new InvalidDataException("Too many bends");
+                r.bends.Sort((a, b) => a.from.CompareTo(b.from));
+                for (int k = 1; k < r.bends.Count; k++) if (r.bends[k].from < r.bends[k - 1].End - BendOverlap) throw new InvalidDataException("Bends overlap");
                 result[id] = r;
             }
             return result;
+        }
+        private static ShapeBend ShapeReadBend(string s)
+        {
+            var f = s.Split(',');
+            if (f.Length != 7 || !int.TryParse(f[6], NumberStyles.None, CultureInfo.InvariantCulture, out int slices) || slices < 1 || slices > BendMostSlices) throw new InvalidDataException("Bad bend");
+            var b = new ShapeBend { from = CutFloat(f[1]), length = CutFloat(f[2]), flat = BendAngleRead(f[3]), side = BendAngleRead(f[4]), twist = BendAngleRead(f[5]), slices = slices };
+            if (b.from < 0 || !(b.length > 0)) throw new InvalidDataException("Bad bend place");
+            return b;
+        }
+        private static void ShapeReadPlace(string s, ShapeRecord r)
+        {
+            var f = s.Split(',');
+            if (f.Length != 5) throw new InvalidDataException("Bad bend placement");
+            r.along = CutFloat(f[1]); r.across = new Vector2(CutFloat(f[2]), CutFloat(f[3])); r.exact = CutFloat(f[4]);
+            if (r.along < 0 || r.exact < 0) throw new InvalidDataException("Bad bend placement");
+        }
+        private static float BendAngleRead(string s)
+        {
+            if (!float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) || !(Math.Abs(f) <= BendMostAngle + BendAngleGap)) throw new InvalidDataException("Bad bend angle: " + s);
+            return f;
         }
         private static ShapeMark ShapeReadBall(string s, int views)
         {
@@ -1237,9 +1280,603 @@ namespace EconomyOverhaul
         }
         public sealed class ShapeItem
         {
-            public bool flip; public Vector3 origin, lo, hi, stub, massCentre, massSize, floatSize; public Quaternion massTurn = Quaternion.identity; public double volume;
-            public List<ShapeFace> outer; public List<ShapePoly> parts; public float slack; public ShapeHull[] hulls; public ShapeSkin skin; public Vector2[] section;
+            public bool flip, partsInItem; public Vector3 origin, lo, hi, straightLo, straightHi, stub, massCentre, massSize, floatSize; public Quaternion massTurn = Quaternion.identity; public double volume;
+            public List<ShapeFace> outer; public List<ShapePoly> parts; public float slack; public ShapeHull[] hulls; public ShapeSkin skin; public Vector2[] section; public ShapeCurve curve;
+            public Vector3[] floats; public float[] floatShares; public Vector3 floatUp;
             public Vector3 ToItem(Vector3 p) => ShapeToItem(p, flip, origin);
+            public Vector3 Place(Vector3 item) => curve != null ? curve.Place(item) : item;
+        }
+        public sealed class ShapeCurve
+        {
+            public float[] z, u; public Vector3[] at; public Quaternion[] turn;
+            public int Seg(float zi)
+            {
+                int lo = 0, hi = z.Length - 1;
+                while (hi - lo > 1) { int mid = (lo + hi) / 2; if (z[mid] >= zi) lo = mid; else hi = mid; }
+                return lo;
+            }
+            public Vector3 Place(Vector3 p)
+            {
+                int n = z.Length;
+                if (n < 2 || p.z >= z[0]) return at[0] + turn[0] * new Vector3(p.x, p.y, p.z - z[0]);
+                if (p.z <= z[n - 1]) return at[n - 1] + turn[n - 1] * new Vector3(p.x, p.y, p.z - z[n - 1]);
+                int i = Seg(p.z); float t = (z[i] - p.z) / (z[i] - z[i + 1]); var flat = new Vector3(p.x, p.y, 0);
+                var a = at[i] + turn[i] * flat; var b = at[i + 1] + turn[i + 1] * flat;
+                return a + (b - a) * t;
+            }
+            public Quaternion TurnAt(float zi)
+            {
+                int n = z.Length;
+                if (n < 2 || zi >= z[0]) return turn[0];
+                if (zi <= z[n - 1]) return turn[n - 1];
+                int i = Seg(zi); return BendBlend(turn[i], turn[i + 1], (z[i] - zi) / (z[i] - z[i + 1]));
+            }
+        }
+        public static Quaternion BendBlend(Quaternion a, Quaternion b, float t)
+        {
+            if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0) b = new Quaternion(-b.x, -b.y, -b.z, -b.w);
+            float x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t, w = a.w + (b.w - a.w) * t, m = (float)Math.Sqrt(x * x + y * y + z * z + w * w);
+            return m > 1e-9f ? new Quaternion(x / m, y / m, z / m, w / m) : a;
+        }
+        private struct BendQ
+        {
+            public double x, y, z, w;
+            public BendQ(double x, double y, double z, double w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+            public static readonly BendQ One = new BendQ(0, 0, 0, 1);
+            public static BendQ Of(TreeVec v) { double a = v.Length; if (a < 1e-12) return One; double s = Math.Sin(a / 2) / a; return new BendQ(v.x * s, v.y * s, v.z * s, Math.Cos(a / 2)); }
+            public static BendQ operator *(BendQ a, BendQ b) => new BendQ(a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);
+            public BendQ Back => new BendQ(-x, -y, -z, w);
+            public TreeVec Turn(TreeVec v) { var u = new TreeVec(x, y, z); var t = TreeVec.Cross(u, v) * 2; return v + t * w + TreeVec.Cross(u, t); }
+            public Quaternion Single { get { double m = Math.Sqrt(x * x + y * y + z * z + w * w); return new Quaternion((float)(x / m), (float)(y / m), (float)(z / m), (float)(w / m)); } }
+        }
+        private struct BendStep { public double l; public TreeVec theta; }
+        public static TreeVec BendTheta(ShapeBend b) => new TreeVec(b.flat * Math.PI / 180, -b.side * Math.PI / 180, b.twist * Math.PI / 180);
+        public static int BendSlices(float length, float flat, float side, float twist, float width, float chord, float wring)
+        {
+            double a = Math.Sqrt((double)flat * flat + (double)side * side) * Math.PI / 180, h = Math.Abs(twist) * Math.PI / 180;
+            double n = Math.Max(Math.Ceiling(Math.Sqrt(Math.Max(0, length) * a / (8 * chord))), Math.Ceiling(h * width / (4 * wring)));
+            return (int)Math.Max(1, Math.Min(BendMostSlices, n));
+        }
+        public static float BendLeast(bool pole, float width, float thick, float flat, float side, float twist)
+        {
+            double f = Math.Abs(flat) * Math.PI / 180, s = Math.Abs(side) * Math.PI / 180, t = Math.Abs(twist) * Math.PI / 180;
+            return (float)(pole ? width * Math.Sqrt(f * f + s * s) + width / 2 * t : thick * f + width * s + width / 2 * t);
+        }
+        private static TreeVec BendRun(TreeVec theta, double l)
+        {
+            var v = new TreeVec(0, 0, -l); double a = theta.Length;
+            if (a < 1e-9) return v;
+            var k = theta * (1 / a); var kv = TreeVec.Cross(k, v);
+            return v + kv * ((1 - Math.Cos(a)) / a) + TreeVec.Cross(k, kv) * (1 - Math.Sin(a) / a);
+        }
+        public static ShapeCurve ShapeCurveOf(ShapeRecord r, bool coarse, float chord)
+        {
+            var steps = new List<BendStep>(); double u0 = 0;
+            foreach (var b in r.bends)
+            {
+                if (b.from > u0 + 1e-7) steps.Add(new BendStep { l = b.from - u0, theta = new TreeVec(0, 0, 0) });
+                int n = coarse ? BendSlices(b.length, b.flat, b.side, b.twist, r.width, chord, chord) : Math.Max(1, Math.Min(BendMostSlices, b.slices));
+                var th = BendTheta(b) * (1.0 / n);
+                for (int i = 0; i < n; i++) steps.Add(new BendStep { l = b.length / (double)n, theta = th });
+                u0 = Math.Max(u0, b.from + (double)b.length);
+            }
+            double along = Math.Max(0, r.along);
+            if (along > u0 + 1e-9) steps.Add(new BendStep { l = along - u0, theta = new TreeVec(0, 0, 0) });
+            var d = new TreeVec(r.across.x, r.across.y, 0);
+            var taus = new List<double>(); var cs = new List<TreeVec>(); var fs = new List<BendQ>(); var us = new List<double>();
+            double u = 0, tau = 0; var c = new TreeVec(0, 0, 0); var f = BendQ.One; int start = along <= 1e-9 ? 0 : -1;
+            taus.Add(0); cs.Add(c); fs.Add(f); us.Add(0);
+            void Advance(BendStep s)
+            {
+                c = c + f.Turn(BendRun(s.theta, s.l)); tau += (new TreeVec(0, 0, -s.l) + TreeVec.Cross(s.theta, d)).Length; f = f * BendQ.Of(s.theta); u += s.l;
+                taus.Add(tau); cs.Add(c); fs.Add(f); us.Add(u);
+            }
+            foreach (var s in steps)
+            {
+                if (start < 0 && along > u + 1e-9 && along < u + s.l - 1e-9)
+                {
+                    double part = (along - u) / s.l;
+                    Advance(new BendStep { l = s.l * part, theta = s.theta * part }); start = taus.Count - 1;
+                    Advance(new BendStep { l = s.l * (1 - part), theta = s.theta * (1 - part) });
+                    continue;
+                }
+                Advance(s);
+                if (start < 0 && Math.Abs(u - along) <= 1e-9) start = taus.Count - 1;
+            }
+            if (start < 0) start = taus.Count - 1;
+            var fsBack = fs[start].Back; var cs0 = cs[start] + fs[start].Turn(d); int count = taus.Count - start;
+            var curve = new ShapeCurve { z = new float[count], u = new float[count], at = new Vector3[count], turn = new Quaternion[count] };
+            for (int j = 0; j < count; j++)
+            {
+                int k = start + j; var p = fsBack.Turn(cs[k] + fs[k].Turn(d) - cs0);
+                curve.z[j] = (float)-(taus[k] - taus[start]); curve.u[j] = (float)us[k]; curve.at[j] = new Vector3((float)p.x, (float)p.y, (float)p.z); curve.turn[j] = (fsBack * fs[k]).Single;
+            }
+            return curve;
+        }
+        public static float BendU(ShapeCurve c, float along, float a)
+        {
+            if (c == null || c.u == null || c.z.Length < 2) return a + along;
+            float z = -a; int n = c.z.Length;
+            if (z >= c.z[0]) return c.u[0] - (z - c.z[0]);
+            if (z <= c.z[n - 1]) return c.u[n - 1] + (c.z[n - 1] - z);
+            int i = c.Seg(z); float t = (c.z[i] - z) / (c.z[i] - c.z[i + 1]);
+            return c.u[i] + (c.u[i + 1] - c.u[i]) * t;
+        }
+        public static float BendOwn(ShapeCurve c, float along, float u)
+        {
+            if (c == null || c.u == null || c.z.Length < 2) return u - along;
+            int n = c.u.Length;
+            if (u <= c.u[0]) return -c.z[0] - (c.u[0] - u);
+            if (u >= c.u[n - 1]) return -c.z[n - 1] + (u - c.u[n - 1]);
+            int lo = 0, hi = n - 1;
+            while (hi - lo > 1) { int mid = (lo + hi) / 2; if (c.u[mid] <= u) lo = mid; else hi = mid; }
+            float t = c.u[hi] > c.u[lo] ? (u - c.u[lo]) / (c.u[hi] - c.u[lo]) : 0;
+            return -(c.z[lo] + (c.z[hi] - c.z[lo]) * t);
+        }
+        public static Vector3 BendPoint(ShapeCurve c, float a) => c != null ? c.Place(new Vector3(0, 0, -a)) : new Vector3(0, 0, -a);
+        public static float BendNearest(ShapeCurve c, float length, Vector3 o, Vector3 d)
+        {
+            float best = float.MaxValue, at = 0;
+            if (c == null || c.z.Length < 2) { BendCloser(Vector3.zero, new Vector3(0, 0, -length), 0, length, o, d, ref best, ref at); return at; }
+            var prev = c.at[0]; float aPrev = -c.z[0];
+            for (int j = 1; j <= c.z.Length && aPrev < length; j++)
+            {
+                float aNext = j < c.z.Length ? Math.Min(length, -c.z[j]) : length;
+                var next = j < c.z.Length && aNext >= -c.z[j] ? c.at[j] : c.Place(new Vector3(0, 0, -aNext));
+                if (aNext > aPrev + 1e-7f) BendCloser(prev, next, aPrev, aNext, o, d, ref best, ref at);
+                prev = next; aPrev = aNext;
+            }
+            return at;
+        }
+        private static void BendCloser(Vector3 a, Vector3 b, float aA, float aB, Vector3 o, Vector3 d, ref float best, ref float at)
+        {
+            var e = b - a; float ee = Vector3.Dot(e, e); if (ee < 1e-12f) return;
+            var w = a - o; float ew = Vector3.Dot(e, w), dd = Vector3.Dot(d, d), t, s = 0;
+            if (dd < 1e-12f) t = Mathf.Clamp01(-ew / ee);
+            else
+            {
+                float ed = Vector3.Dot(e, d), dw = Vector3.Dot(d, w), den = ee * dd - ed * ed;
+                t = Mathf.Clamp01(den > 1e-12f ? (ed * dw - dd * ew) / den : 0); s = (dw + t * ed) / dd;
+                if (s < 0) { s = 0; t = Mathf.Clamp01(-ew / ee); }
+            }
+            float gap = (w + e * t - d * s).sqrMagnitude;
+            if (gap < best) { best = gap; at = aA + (aB - aA) * t; }
+        }
+        public static float BendSnap(float a, float length)
+        {
+            if (!(length > 0)) return 0;
+            if (length - a <= BendGrid + 1e-5f) return length;
+            float s = (float)Math.Round(Math.Round(a / BendGrid) * BendGrid, 4);
+            return s < 0 ? 0 : s > length ? length : s;
+        }
+        public static int BendAt(ShapeRecord r, float u)
+        {
+            if (r == null) return -1;
+            for (int k = 0; k < r.bends.Count; k++) if (u > r.bends[k].from + 1e-4f && u < r.bends[k].End - 1e-4f) return k;
+            return -1;
+        }
+        public static void BendRoom(ShapeRecord r, int skip, float u, float low, float high, out float lo, out float hi)
+        {
+            lo = low; hi = high;
+            if (r == null) return;
+            for (int k = 0; k < r.bends.Count; k++)
+            {
+                if (k == skip) continue;
+                var b = r.bends[k];
+                if (b.End <= u + 1e-4f) lo = Math.Max(lo, b.End); else if (b.from >= u - 1e-4f) hi = Math.Min(hi, b.from);
+            }
+        }
+        public static bool BendPlace(bool sharp, float start, float end, float need, float lo, float hi, out float from, out float length)
+        {
+            if (sharp) { length = Math.Max(need, BendSharpLeast); from = start - length / 2; }
+            else
+            {
+                from = Math.Min(start, end); length = Math.Abs(end - start);
+                if (length < need)
+                {
+                    float more = need - length, up = Math.Min(more, Math.Max(0, hi - from - length));
+                    length += up; more -= up;
+                    float down = Math.Min(more, Math.Max(0, from - lo)); from -= down; length += down;
+                }
+            }
+            if (from + length > hi) from = hi - length;
+            if (from < lo) from = lo;
+            return from + length <= hi + 1e-5f && length >= need - 1e-5f && length > 0;
+        }
+        public static bool BendStraight(ShapeBend b) => Math.Abs(b.flat) < 1e-3f && Math.Abs(b.side) < 1e-3f && Math.Abs(b.twist) < 1e-3f;
+        public static ShapeBend BendTurned(ShapeBend b, int which, int dir, Vector2 toward, bool pole)
+        {
+            float step = BendNotch * Math.Sign(dir);
+            if (which == 2) { b.twist = BendClamp(b.twist + step); return b; }
+            float f = b.flat + step * toward.y, s = b.side + step * toward.x, m = (float)Math.Sqrt(f * f + s * s);
+            if (pole && m > BendMostAngle) { f *= BendMostAngle / m; s *= BendMostAngle / m; }
+            b.flat = BendClamp(f); b.side = BendClamp(s);
+            return b;
+        }
+        private static float BendClamp(float a) { a = (float)Math.Round(a, 4); return a > BendMostAngle ? BendMostAngle : a < -BendMostAngle ? -BendMostAngle : Math.Abs(a) < 1e-3f ? 0 : a; }
+        public const float BendViewLeast = .1f;
+        public static float BendViewSign(float first, float second, float third)
+        {
+            float v = Math.Abs(first) >= BendViewLeast ? first : Math.Abs(second) >= Math.Abs(third) ? second : third;
+            return v >= 0 ? 1 : -1;
+        }
+        public static Vector2 BendSide(float x, float y)
+        {
+            if (x * x + y * y < 1e-10f) return new Vector2(0, 1);
+            double a = Math.Round(Math.Atan2(y, x) / (Math.PI / 4)) * (Math.PI / 4);
+            float cx = (float)Math.Round(Math.Cos(a), 6), cy = (float)Math.Round(Math.Sin(a), 6);
+            return new Vector2(cx, cy);
+        }
+        public static string BendText(ShapeBend b, bool pole, bool degreeSign)
+        {
+            string unit = degreeSign ? "°" : " deg";
+            var parts = new List<string>();
+            if (pole) { float m = (float)Math.Sqrt(b.flat * b.flat + b.side * b.side); if (Math.Round(m) != 0) parts.Add(Math.Round(m).ToString(CultureInfo.InvariantCulture) + unit + " bend"); }
+            else
+            {
+                if (Math.Round(b.flat) != 0) parts.Add(Math.Round(b.flat).ToString(CultureInfo.InvariantCulture) + unit + " flat");
+                if (Math.Round(b.side) != 0) parts.Add(Math.Round(b.side).ToString(CultureInfo.InvariantCulture) + unit + " sideways");
+            }
+            if (Math.Round(b.twist) != 0) parts.Add(Math.Round(b.twist).ToString(CultureInfo.InvariantCulture) + unit + " twist");
+            return parts.Count == 0 ? "straight" : string.Join(", ", parts);
+        }
+        public static bool BendTrim(ShapeRecord r, float uEnd)
+        {
+            bool changed = false;
+            for (int k = r.bends.Count - 1; k >= 0; k--)
+            {
+                var b = r.bends[k];
+                if (b.from >= uEnd - BendSharpLeast) { r.bends.RemoveAt(k); changed = true; continue; }
+                bool cut = b.End > uEnd + 1e-5f; if (cut) b.length = uEnd - b.from;
+                float need = BendLeast(r.pole, r.width, r.thick, b.flat, b.side, b.twist);
+                if (need > b.length + 1e-5f) { float k2 = b.length / need; b.flat *= k2; b.side *= k2; b.twist *= k2; cut = true; }
+                if (!cut) continue;
+                if (BendStraight(b)) { r.bends.RemoveAt(k); changed = true; continue; }
+                b.slices = BendSlices(b.length, b.flat, b.side, b.twist, r.width, BendChord, BendWring); r.bends[k] = b; changed = true;
+            }
+            return changed;
+        }
+        public const float BendFitTurn = 10, BendFitGap = .05f, BendFitInto = .01f;
+        public const int BendFitSteps = 10;
+        public const string BendFitNonePlank = "Put it against a bent plank first", BendFitNonePole = "Put it against a bent pole first", BendFitUndone = "Fit undone";
+        public sealed class BendFit
+        {
+            public readonly List<ShapeBend> bends = new List<ShapeBend>(); public float along, uFar, length; public Vector2 across; public bool reverse, hasFlat, hasSide, hasTwist;
+        }
+        public static bool BendFitFind(ShapeCurve c, float length, bool pole, float width, float thick, Vector3 at, Quaternion turn, float fWidth, float fThick, out float a, out Vector2 d, out bool reverse, out float roll)
+            => BendFitFind(c, length, pole, width, thick, false, at, turn, fWidth, fThick, out a, out d, out reverse, out roll);
+        public static bool BendFitFind(ShapeCurve c, float length, bool pole, float width, float thick, bool loose, Vector3 at, Quaternion turn, float fWidth, float fThick, out float a, out Vector2 d, out bool reverse, out float roll)
+        {
+            d = default; reverse = false; roll = 0;
+            a = BendNearest(c, length, at, Vector3.zero);
+            var q = c != null ? c.TurnAt(-a) : Quaternion.identity; var back = new Quaternion(-q.x, -q.y, -q.z, q.w);
+            var local = back * (at - BendPoint(c, a));
+            if (Math.Abs(local.z) > BendFitGap) return false;
+            Vector3 dir = back * (turn * Vector3.back), right = back * (turn * Vector3.right);
+            float cos = (float)Math.Cos(BendFitTurn * Math.PI / 180);
+            if (dir.z <= -cos) roll = (float)Math.Atan2(right.y, right.x);
+            else if (dir.z >= cos) { reverse = true; roll = (float)Math.Atan2(right.y, -right.x); }
+            else return false;
+            d = new Vector2(local.x, local.y);
+            if (pole) { float g = d.magnitude - (width + fWidth) / 2; return g <= BendFitGap && (loose || g >= -BendFitInto); }
+            float square = (float)(Math.Round(roll / (Math.PI / 2)) * (Math.PI / 2));
+            if (Math.Abs(roll - square) > BendFitTurn * Math.PI / 180) return false;
+            roll = square;
+            float cr = Math.Abs((float)Math.Round(Math.Cos(roll))), sr = Math.Abs((float)Math.Round(Math.Sin(roll)));
+            float gx = Math.Abs(d.x) - (width + cr * fWidth + sr * fThick) / 2, gy = Math.Abs(d.y) - (thick + sr * fWidth + cr * fThick) / 2, gap = Math.Max(gx, gy);
+            return gap <= BendFitGap && (loose || gap >= -BendFitInto);
+        }
+        public static BendFit BendFitPath(ShapeRecord m, ShapeCurve c, float mLength, float a, Vector2 d, bool reverse, float roll)
+        {
+            var fit = new BendFit { reverse = reverse };
+            float uStart = BendU(c, m.along, a), uEnd = BendU(c, m.along, mLength), uBegin = BendU(c, m.along, 0);
+            var across = m.across + d;
+            if (!reverse) { fit.bends.AddRange(m.bends); fit.along = uStart; fit.uFar = uEnd; }
+            else
+            {
+                float top = uStart; foreach (var b in m.bends) top = Math.Max(top, b.End);
+                for (int k = m.bends.Count - 1; k >= 0; k--) { var b = m.bends[k]; fit.bends.Add(new ShapeBend { from = top - b.End, length = b.length, flat = b.flat, side = -b.side, twist = b.twist, slices = b.slices }); }
+                fit.along = top - uStart; fit.uFar = top - uBegin; across = new Vector2(-across.x, across.y);
+            }
+            float co = (float)Math.Round(Math.Cos(roll), 6), si = (float)Math.Round(Math.Sin(roll), 6);
+            for (int k = 0; k < fit.bends.Count; k++)
+            {
+                var b = fit.bends[k]; float f = b.flat, s = b.side;
+                b.flat = BendClamp(f * co - s * si); b.side = BendClamp(f * si + s * co); fit.bends[k] = b;
+                fit.hasFlat |= b.flat != 0; fit.hasSide |= b.side != 0; fit.hasTwist |= b.twist != 0;
+            }
+            fit.across = new Vector2(across.x * co + across.y * si, -across.x * si + across.y * co);
+            return fit;
+        }
+        public static float BendFitLength(BendFit fit, bool pole, float width, float thick)
+        {
+            var r = new ShapeRecord { pole = pole, width = width, thick = thick, along = fit.along, across = fit.across };
+            r.bends.AddRange(fit.bends);
+            return BendOwn(ShapeCurveOf(r, false, BendChord), fit.along, fit.uFar);
+        }
+        public static int BendFitMost(BendFit fit, int flat, int side, int twist) => Math.Max(fit.hasFlat ? flat : 0, Math.Max(fit.hasSide ? side : 0, fit.hasTwist ? twist : 0));
+        public static bool BendFitDone(BendFit fit, int flat, int side, int twist) =>
+            (fit.hasFlat || fit.hasSide || fit.hasTwist) && (!fit.hasFlat || flat == BendFitSteps) && (!fit.hasSide || side == BendFitSteps) && (!fit.hasTwist || twist == BendFitSteps);
+        public static void BendFitShape(BendFit fit, int flat, int side, int twist, float own, ShapeRecord into)
+        {
+            into.bends.Clear();
+            float kf = flat / (float)BendFitSteps, ks = side / (float)BendFitSteps, kt = twist / (float)BendFitSteps;
+            foreach (var b in fit.bends)
+            {
+                var s = b; s.flat = BendClamp(b.flat * kf); s.side = BendClamp(b.side * ks); s.twist = BendClamp(b.twist * kt);
+                if (!BendStraight(s)) into.bends.Add(s);
+            }
+            into.along = fit.along; into.across = fit.across;
+            into.exact = (float)Math.Round(own + (fit.length - own) * BendFitMost(fit, flat, side, twist) / (float)BendFitSteps, 4);
+        }
+        public static float BendLevel(int end, float tHalf, float gHalf) => end * (tHalf - gHalf);
+        public struct BendEndPiece { public CutStraight s; public bool tail; public int end; }
+        public static BendEndPiece[] BendEndStraights(CutStraight[] found, float head, float tail, float length)
+        {
+            var into = new List<BendEndPiece>();
+            foreach (var s in found)
+                for (int k = 0; k < 2; k++)
+                {
+                    bool atTail = k == 1; float edge = atTail ? tail : head; var e = s.b - s.a;
+                    if (Math.Abs(e.x) >= Math.Abs(e.y))
+                    {
+                        float t0 = 0, t1 = 1, tb = (edge - s.a.x) / e.x;
+                        if (atTail == e.x > 0) t0 = Math.Max(t0, tb); else t1 = Math.Min(t1, tb);
+                        if ((t1 - t0) * s.length < BendGrid) continue;
+                        var c = s; c.a = s.a + e * t0; c.b = s.a + e * t1; c.length = (t1 - t0) * s.length;
+                        var outer = atTail == e.x > 0 ? c.b : c.a; int end = 0;
+                        if (atTail ? outer.x >= length - BendGrid : outer.x <= BendGrid) end = Vector2.Dot(outer - (c.a + c.b) * .5f, new Vector2(-s.o.y, s.o.x)) > 0 ? 1 : -1;
+                        into.Add(new BendEndPiece { s = c, tail = atTail, end = end });
+                    }
+                    else
+                    {
+                        if (atTail ? Math.Min(s.a.x, s.b.x) < edge : Math.Max(s.a.x, s.b.x) > edge) continue;
+                        var c = s; float inward = -s.o.x;
+                        if (atTail ? inward < 0 : inward > 0) c.depth = Math.Min(s.depth, (atTail ? Math.Min(s.a.x, s.b.x) - edge : edge - Math.Max(s.a.x, s.b.x)) / Math.Abs(inward));
+                        if (c.depth < CutStraightLeastDepth) continue;
+                        into.Add(new BendEndPiece { s = c, tail = atTail });
+                    }
+                }
+            return into.ToArray();
+        }
+        private static void BendSplit(List<Vector3> poly, float z, List<Vector3> above, List<Vector3> below)
+        {
+            above.Clear(); below.Clear(); int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 a = poly[i], c = poly[(i + 1) % n]; float da = a.z - z, dc = c.z - z;
+                if (da >= 0) above.Add(a);
+                if (da <= 0) below.Add(a);
+                if (da > 0 && dc < 0 || da < 0 && dc > 0) { var x = a + (c - a) * (da / (da - dc)); above.Add(x); below.Add(x); }
+            }
+        }
+        public static void BendCut(ShapeCurve c, List<Vector3> poly, List<Vector3[]> into)
+        {
+            float top = float.MinValue, low = float.MaxValue; foreach (var p in poly) { if (p.z > top) top = p.z; if (p.z < low) low = p.z; }
+            var rest = new List<Vector3>(poly); var above = new List<Vector3>(); var below = new List<Vector3>();
+            foreach (float z in c.z)
+            {
+                if (z >= top - 1e-7f) continue;
+                if (z <= low + 1e-7f) break;
+                BendSplit(rest, z, above, below);
+                if (above.Count >= 3) into.Add(above.ToArray());
+                rest.Clear(); rest.AddRange(below);
+            }
+            if (rest.Count >= 3) into.Add(rest.ToArray());
+        }
+        public static List<ShapeFace> ShapeBentFaces(ShapeItem s)
+        {
+            var list = new List<ShapeFace>(); var poly = new List<Vector3>(); var pieces = new List<Vector3[]>();
+            foreach (var f in s.outer)
+            {
+                poly.Clear(); foreach (var q in f.poly) poly.Add(s.ToItem(q));
+                var n = ShapeTurnToItem(f.normal, s.flip); pieces.Clear(); BendCut(s.curve, poly, pieces);
+                foreach (var piece in pieces)
+                {
+                    float mid = 0; foreach (var q in piece) mid += q.z; mid /= piece.Length;
+                    var placed = new Vector3[piece.Length]; for (int i = 0; i < piece.Length; i++) placed[i] = s.curve.Place(piece[i]);
+                    list.Add(new ShapeFace { poly = placed, normal = s.curve.TurnAt(mid) * n, cut = f.cut, cell = f.cell });
+                }
+            }
+            return list;
+        }
+        public static ShapeMass ShapeSurfaceMass(List<ShapeFace> faces)
+        {
+            var m = new ShapeMass();
+            foreach (var f in faces)
+            {
+                var p = f.poly; if (p == null || p.Length < 3) continue; var n = TreeVec.Of(f.normal); var a = new TreeVec(0, 0, 0);
+                foreach (var q in p) a = a + TreeVec.Of(q);
+                a = a * (1.0 / p.Length);
+                for (int i = 0; i < p.Length; i++)
+                {
+                    TreeVec b = TreeVec.Of(p[i]), c = TreeVec.Of(p[(i + 1) % p.Length]);
+                    if (TreeVec.Dot(TreeVec.Cross(b - a, c - a), n) < 0) { var x = b; b = c; c = x; }
+                    double v = TreeVec.Dot(a, TreeVec.Cross(b, c)) / 6, w = v / 20; var s = a + b + c;
+                    m.v += v; m.x += v * s.x / 4; m.y += v * s.y / 4; m.z += v * s.z / 4;
+                    m.xx += w * (a.x * a.x + b.x * b.x + c.x * c.x + s.x * s.x); m.yy += w * (a.y * a.y + b.y * b.y + c.y * c.y + s.y * s.y); m.zz += w * (a.z * a.z + b.z * b.z + c.z * c.z + s.z * s.z);
+                    m.xy += w * (a.x * a.y + b.x * b.y + c.x * c.y + s.x * s.y); m.xz += w * (a.x * a.z + b.x * b.z + c.x * c.z + s.x * s.z); m.yz += w * (a.y * a.z + b.y * b.z + c.y * c.z + s.y * s.z);
+                }
+            }
+            return m;
+        }
+        private static List<Vector3[]> BendSlab(List<Vector3[]> faces, float top, float low)
+        {
+            var result = new List<Vector3[]>(); var capTop = new List<Vector2>(); var capLow = new List<Vector2>(); var a = new List<Vector3>(); var b = new List<Vector3>();
+            foreach (var face in faces)
+            {
+                a.Clear(); a.AddRange(face);
+                BendClip(a, b, top, true, capTop); BendClip(b, a, low, false, capLow);
+                if (a.Count >= 3) result.Add(a.ToArray());
+            }
+            foreach (var (cap, z) in new[] { (capTop, top), (capLow, low) })
+            {
+                if (cap.Count < 3 || float.IsInfinity(z)) continue;
+                var h = ShapeHull2(cap); if (h.Length < 3) continue;
+                var ring = new Vector3[h.Length]; for (int i = 0; i < h.Length; i++) ring[i] = new Vector3(h[i].x, h[i].y, z);
+                result.Add(ring);
+            }
+            return result;
+        }
+        private static void BendClip(List<Vector3> from, List<Vector3> into, float z, bool keepBelow, List<Vector2> cap)
+        {
+            into.Clear(); int n = from.Count; if (n == 0) return;
+            if (float.IsInfinity(z)) { into.AddRange(from); return; }
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 p = from[i], q = from[(i + 1) % n]; float dp = keepBelow ? z - p.z : p.z - z, dq = keepBelow ? z - q.z : q.z - z;
+                if (dp >= 0) { into.Add(p); if (dp <= 1e-7f) cap.Add(new Vector2(p.x, p.y)); }
+                if (dp > 0 && dq < 0 || dp < 0 && dq > 0) { var x = p + (q - p) * (dp / (dp - dq)); x.z = z; into.Add(x); cap.Add(new Vector2(x.x, x.y)); }
+            }
+        }
+        private static List<ShapePoly> ShapeBentParts(ShapeItem s, List<ShapePoly> solidParts, ShapeRecord r, ref float slack)
+        {
+            var parts = new List<List<Vector3[]>>(); var tops = new List<float>(); var lows = new List<float>();
+            foreach (var p in solidParts)
+            {
+                var faces = new List<Vector3[]>(); float top = float.MinValue, low = float.MaxValue;
+                foreach (var face in p.faces) { var g = new Vector3[face.Length]; for (int i = 0; i < face.Length; i++) { g[i] = s.ToItem(face[i]); top = Math.Max(top, g[i].z); low = Math.Min(low, g[i].z); } faces.Add(g); }
+                parts.Add(faces); tops.Add(top); lows.Add(low);
+            }
+            int cap = r.Cut ? BendCutPartCap : BendPartCap; float chord = BendPartChord; ShapeCurve coarse;
+            for (;;)
+            {
+                coarse = ShapeCurveOf(r, true, chord); int count = 0;
+                for (int k = 0; k < parts.Count; k++) { count++; foreach (float z in coarse.z) if (z < tops[k] - 1e-5f && z > lows[k] + 1e-5f) count++; }
+                if (count <= cap || chord >= BendPartMost) break;
+                chord *= 2;
+            }
+            slack = Math.Max(slack, chord);
+            var result = new List<ShapePoly>(); var planes = new List<float>();
+            for (int k = 0; k < parts.Count; k++)
+            {
+                planes.Clear(); planes.Add(float.PositiveInfinity);
+                foreach (float z in coarse.z) if (z < tops[k] - 1e-5f && z > lows[k] + 1e-5f) planes.Add(z);
+                planes.Add(float.NegativeInfinity);
+                for (int i = 0; i + 1 < planes.Count; i++)
+                {
+                    var slab = BendSlab(parts[k], planes[i], planes[i + 1]); if (slab.Count < 4) continue;
+                    var poly = new ShapePoly(); var centre = Vector3.zero; int n = 0;
+                    var placed = new List<Vector3[]>();
+                    foreach (var face in slab) { var g = new Vector3[face.Length]; for (int j = 0; j < face.Length; j++) { g[j] = coarse.Place(face[j]); centre += g[j]; n++; } placed.Add(g); }
+                    centre /= Math.Max(1, n);
+                    foreach (var g in placed)
+                    {
+                        int o = 0;
+                        if (g.Length == 4)
+                        {
+                            var nrm = Vector3.Cross(g[1] - g[0], g[2] - g[0]); if (Vector3.Dot(nrm, (g[0] + g[1] + g[2]) / 3 - centre) < 0) nrm = -nrm;
+                            if (Vector3.Dot(nrm, g[3] - g[0]) > 0) o = 1;
+                        }
+                        for (int j = 1; j + 1 < g.Length; j++) BendTriangle(poly, g[o], g[(o + j) % g.Length], g[(o + j + 1) % g.Length], centre);
+                    }
+                    if (poly.faces.Count >= 4) result.Add(poly);
+                }
+            }
+            return result;
+        }
+        private static void BendTriangle(ShapePoly poly, Vector3 a, Vector3 b, Vector3 c, Vector3 centre)
+        {
+            var nrm = Vector3.Cross(b - a, c - a); float len = nrm.magnitude; if (len < 1e-10f) return;
+            nrm /= len;
+            if (Vector3.Dot(nrm, (a + b + c) / 3 - centre) < 0) poly.Add(new[] { a, c, b }, -nrm); else poly.Add(new[] { a, b, c }, nrm);
+        }
+        public static ShapeItem ShapeItemOf(ShapeModel m)
+        {
+            var s = new ShapeItem { outer = ShapeOuterFaces(m) };
+            var r = m.record; bool cut = r.Cut, bent = r.Bent;
+            if (cut) ShapeFrame(m, s.outer, out s.flip, out s.origin);
+            var mass = ShapeKeptMass(m); s.volume = mass.v;
+            s.lo = Vector3.one * float.MaxValue; s.hi = Vector3.one * float.MinValue;
+            foreach (var f in s.outer) foreach (var q in f.poly) { var l = s.ToItem(q); s.lo = Vector3.Min(s.lo, l); s.hi = Vector3.Max(s.hi, l); }
+            if (s.outer.Count == 0) s.lo = s.hi = Vector3.zero;
+            s.straightLo = s.lo; s.straightHi = s.hi;
+            if (!cut && !bent) return s;
+            if (cut) s.parts = ShapeTreeColliders(m, out s.slack); else s.parts = new List<ShapePoly> { ShapeSolidOf(r) };
+            ShapeCell big = null; foreach (var c in m.cells) if (c.kept && (big == null || c.mass.v > big.mass.v)) big = c;
+            s.stub = big != null ? s.ToItem(big.centre) : (s.lo + s.hi) / 2;
+            if (!bent)
+            {
+                s.hulls = new ShapeHull[s.parts.Count];
+                for (int i = 0; i < s.parts.Count; i++) s.hulls[i] = ShapeHullOf(s.parts[i], s.flip, s.origin);
+                s.skin = ShapeSkinOf(s.outer, s.flip, s.origin); s.section = ShapeSection(s.outer, s.flip, s.origin);
+                ShapeEquivalent(m, s.outer, s.flip, s.origin, mass, out s.massCentre, out s.massSize, out s.floatSize, out s.massTurn);
+                return s;
+            }
+            s.curve = ShapeCurveOf(r, false, BendChord);
+            var faces = ShapeBentFaces(s);
+            s.lo = Vector3.one * float.MaxValue; s.hi = Vector3.one * float.MinValue;
+            foreach (var f in faces) foreach (var q in f.poly) { s.lo = Vector3.Min(s.lo, q); s.hi = Vector3.Max(s.hi, q); }
+            if (faces.Count == 0) s.lo = s.hi = Vector3.zero;
+            ShapeBentFloats(s, s.parts);
+            s.parts = ShapeBentParts(s, s.parts, r, ref s.slack); s.partsInItem = true;
+            s.hulls = new ShapeHull[s.parts.Count];
+            for (int i = 0; i < s.parts.Count; i++) s.hulls[i] = ShapeHullOf(s.parts[i], false, Vector3.zero);
+            s.skin = ShapeSkinOf(faces, false, Vector3.zero); s.section = ShapeSection(faces, false, Vector3.zero);
+            s.stub = s.curve.Place(s.stub);
+            var bentMass = ShapeSurfaceMass(faces);
+            ShapeEquivalent(m, faces, false, Vector3.zero, bentMass, out s.massCentre, out s.massSize, out s.floatSize, out s.massTurn);
+            s.floatUp = ShapeFlatUp(bentMass);
+            return s;
+        }
+        public static bool BendPolePoints(ShapeRecord r, float length, List<Vector3> into)
+        {
+            into.Clear(); var c = ShapeCurveOf(r, true, BendPartChord);
+            for (int i = 0; i < c.z.Length; i++) if (-c.z[i] < length - BendTarpStep) into.Add(c.at[i]);
+            into.Add(c.Place(new Vector3(0, 0, -length)));
+            return into.Count >= 2;
+        }
+        public static int BendFloatCount(float length) => Math.Max(BendFloatLeast, Math.Min(BendFloatMost, (int)Math.Ceiling(length / BendFloatStep - 1e-4f)));
+        private static void ShapeBentFloats(ShapeItem s, List<ShapePoly> solid)
+        {
+            float top = s.straightHi.z, low = s.straightLo.z, length = top - low; int n = BendFloatCount(length);
+            var v = new double[n]; var c = new Vector3[n]; var faces = new List<Vector3[]>();
+            foreach (var p in solid)
+            {
+                faces.Clear(); float hi = float.MinValue, lo = float.MaxValue;
+                foreach (var face in p.faces) { var g = new Vector3[face.Length]; for (int i = 0; i < face.Length; i++) { g[i] = s.ToItem(face[i]); hi = Math.Max(hi, g[i].z); lo = Math.Min(lo, g[i].z); } faces.Add(g); }
+                for (int i = 0; i < n; i++)
+                {
+                    float a = top - length * i / n, b = top - length * (i + 1) / n;
+                    if (b >= hi - 1e-5f || a <= lo + 1e-5f) continue;
+                    var slab = BendSlab(faces, a < hi - 1e-5f ? a : float.PositiveInfinity, b > lo + 1e-5f ? b : float.NegativeInfinity);
+                    BendSlabMass(slab, ref v[i], ref c[i]);
+                }
+            }
+            double all = 0; int kept = 0;
+            for (int i = 0; i < n; i++) if (v[i] > ShapeVolumeLeast) { all += v[i]; kept++; }
+            s.floats = new Vector3[kept]; s.floatShares = new float[kept];
+            for (int i = 0, k = 0; i < n; i++)
+            {
+                if (v[i] <= ShapeVolumeLeast) continue;
+                s.floats[k] = s.curve.Place(c[i] / (float)v[i]); s.floatShares[k] = (float)(v[i] / all); k++;
+            }
+        }
+        private static void BendSlabMass(List<Vector3[]> slab, ref double volume, ref Vector3 moment)
+        {
+            var o = Vector3.zero; int count = 0;
+            foreach (var f in slab) foreach (var q in f) { o += q; count++; }
+            if (count == 0) return;
+            o /= count;
+            foreach (var f in slab)
+                for (int j = 1; j + 1 < f.Length; j++)
+                {
+                    Vector3 a = f[0] - o, b = f[j] - o, d = f[j + 1] - o;
+                    double t = Math.Abs((double)Vector3.Dot(a, Vector3.Cross(b, d))) / 6;
+                    volume += t; moment += (f[0] + f[j] + f[j + 1] + o) * (.25f * (float)t);
+                }
+        }
+        public static Vector3 ShapeFlatUp(ShapeMass m)
+        {
+            ShapeAxes(m, out var axes, out var sp);
+            float most = Math.Max(sp.x, Math.Max(sp.y, sp.z)); int k = 0;
+            for (int i = 1; i < 3; i++)
+            {
+                float d = sp[i] - sp[k];
+                if (d < -BendFlatTie * most || Math.Abs(d) <= BendFlatTie * most && Math.Abs(axes[i].y) > Math.Abs(axes[k].y)) k = i;
+            }
+            return axes[k].y < 0 ? -axes[k] : axes[k];
         }
         private static void ShapeAxis(List<Vector3> into, Vector3 d)
         {
@@ -1329,25 +1966,6 @@ namespace EconomyOverhaul
             span = new Vector3(size.x, size.y, hi > lo ? hi - lo : size.z);
             centre = ShapeToItem(c, flip, origin);
             var tz = ShapeTurnToItem(z, flip); var ty = ShapeTurnToItem(y, flip); turn = CutTurn(Vector3.Cross(ty, tz), ty, tz);
-        }
-        public static ShapeItem ShapeItemOf(ShapeModel m)
-        {
-            var s = new ShapeItem { outer = ShapeOuterFaces(m) };
-            bool cut = m.record.Cut;
-            if (cut) ShapeFrame(m, s.outer, out s.flip, out s.origin);
-            var mass = ShapeKeptMass(m); s.volume = mass.v;
-            s.lo = Vector3.one * float.MaxValue; s.hi = Vector3.one * float.MinValue;
-            foreach (var f in s.outer) foreach (var q in f.poly) { var l = s.ToItem(q); s.lo = Vector3.Min(s.lo, l); s.hi = Vector3.Max(s.hi, l); }
-            if (s.outer.Count == 0) s.lo = s.hi = Vector3.zero;
-            if (!cut) return s;
-            s.parts = ShapeTreeColliders(m, out s.slack);
-            s.hulls = new ShapeHull[s.parts.Count];
-            for (int i = 0; i < s.parts.Count; i++) s.hulls[i] = ShapeHullOf(s.parts[i], s.flip, s.origin);
-            s.skin = ShapeSkinOf(s.outer, s.flip, s.origin); s.section = ShapeSection(s.outer, s.flip, s.origin);
-            ShapeCell big = null; foreach (var c in m.cells) if (c.kept && (big == null || c.mass.v > big.mass.v)) big = c;
-            s.stub = big != null ? s.ToItem(big.centre) : (s.lo + s.hi) / 2;
-            ShapeEquivalent(m, s.outer, s.flip, s.origin, mass, out s.massCentre, out s.massSize, out s.floatSize, out s.massTurn);
-            return s;
         }
         public static CutStraight[] ShapeStraights(ShapeModel m, ShapeItem s, out CutRun[] runs)
         {
@@ -2057,11 +2675,22 @@ namespace EconomyOverhaul
         public static int ShapeTreeRay(ShapeTree t, Vector3 from, Vector3 dir, float most, out float enter)
         {
             enter = most; if (t == null || t.stale || t.lost == null || t.root == null || !(most > 0)) return -1;
-            double at = 0; int leaf = TreeRay(t, TreeVec.Of(from), TreeVec.Of(dir), most, ref at);
+            double at = 0; int face = -1; int leaf = TreeRay(t, TreeVec.Of(from), TreeVec.Of(dir), most, ref at, ref face);
             if (leaf >= 0) enter = (float)at;
             return leaf;
         }
-        private static int TreeRay(ShapeTree t, TreeVec o, TreeVec d, double t1, ref double enter)
+        public static bool ShapeRayWood(ShapeModel m, Vector3 from, Vector3 dir, out float enter, out Vector3 normal)
+        {
+            var t = m.tree;
+            if (t == null || t.stale || t.lost == null || t.root == null || m.cells.Count != t.leaves.Count) return ShapeRayEnter(m, from, dir, out enter, out normal);
+            enter = float.MaxValue; normal = Vector3.zero; var r = m.record;
+            float most = (from - new Vector3(0, 0, -r.length / 2)).magnitude + new Vector3(r.width, r.thick, r.length).magnitude + 1;
+            double at = 0; int face = -1; int leaf = TreeRay(t, TreeVec.Of(from), TreeVec.Of(dir), most, ref at, ref face);
+            if (leaf < 0 || face < 0) return false;
+            var groups = t.leaves[leaf].groups; if (groups == null || face >= groups.Length) return ShapeRayEnter(m, from, dir, out enter, out normal);
+            enter = (float)at; normal = m.cells[leaf].poly.normals[groups[face]]; return true;
+        }
+        private static int TreeRay(ShapeTree t, TreeVec o, TreeVec d, double t1, ref double enter, ref int face)
         {
             var steps = t.steps; steps.Clear(); var node = t.root; double t0 = 0;
             while (true)
@@ -2074,25 +2703,25 @@ namespace EconomyOverhaul
                     steps.Add(new TreeStep { node = (first ? node.b : node.a).id, t0 = x, t1 = t1 });
                     node = first ? node.a : node.b; t1 = x;
                 }
-                int hit = TreeRayLeaf(t, node.leaf, o, d, t0, t1, ref enter);
+                int hit = TreeRayLeaf(t, node.leaf, o, d, t0, t1, ref enter, ref face);
                 if (hit >= 0 || steps.Count == 0) return hit;
                 var s = steps[steps.Count - 1]; steps.RemoveAt(steps.Count - 1); node = t.nodes[s.node]; t0 = s.t0; t1 = s.t1;
             }
         }
-        private static int TreeRayLeaf(ShapeTree t, int i, TreeVec o, TreeVec d, double t0, double t1, ref double enter)
+        private static int TreeRayLeaf(ShapeTree t, int i, TreeVec o, TreeVec d, double t0, double t1, ref double enter, ref int face)
         {
             if (t.lost[i]) return -1;
-            double lo = t0 - TreeGap, hi = t1 + TreeGap; bool met = false; var faces = t.leaves[i].faces;
+            double lo = t0 - TreeGap, hi = t1 + TreeGap; int met = -1; var faces = t.leaves[i].faces;
             for (int k = 0; k < faces.Count; k++)
             {
                 var f = faces[k]; double s = f.a == i ? 1 : -1, a = s * (TreeVec.Dot(f.n, o) - f.o), b = s * TreeVec.Dot(f.n, d);
                 if (Math.Abs(b) < 1e-15) { if (a > TreeGap) return -1; continue; }
                 double x = -a / b;
-                if (b < 0) { if (x > lo) { lo = x; met = true; } } else if (x < hi) hi = x;
+                if (b < 0) { if (x > lo) { lo = x; met = k; } } else if (x < hi) hi = x;
                 if (lo > hi) return -1;
             }
-            if (!met || lo < 0) return -1;
-            enter = lo; return i;
+            if (met < 0 || lo < 0) return -1;
+            enter = lo; face = met; return i;
         }
         private static List<ShapeFace> ShapeTreeOuter(ShapeModel m, Func<ShapeCell, bool> wood)
         {
@@ -2481,7 +3110,7 @@ namespace EconomyOverhaul
     internal struct WoodBox { internal Vector3 center, size; internal bool found; }
     internal sealed class WoodShape
     {
-        internal WoodBox box, snap; internal bool pole, plank, rod, cut; internal float length, halfSide, halfUp; internal Vector2[] section;
+        internal WoodBox box, snap; internal bool pole, plank, rod, cut, bent; internal float length, halfSide, halfUp; internal Vector2[] section;
         private int era;
         private static int eras;
         internal static void Forget() => eras++;
@@ -2496,6 +3125,8 @@ namespace EconomyOverhaul
         internal static WoodBox Box(ShipItem item) { var s = Of(item); return s != null ? s.box : WoodCuts.Box(item); }
         internal static WoodBox SnapBox(ShipItem item) { var s = Of(item); return s != null ? s.snap : WoodCuts.Box(item); }
         internal static bool IsCut(ShipItem item) { var s = Of(item); return s != null ? s.cut : WoodCuts.Count > 0 && WoodCuts.IsCut(item); }
+        internal static bool IsBent(ShipItem item) { var s = Of(item); return s != null ? s.bent : WoodCuts.Count > 0 && WoodCuts.IsBent(item); }
+        internal static bool IsShaped(ShipItem item) { var s = Of(item); return s != null ? s.cut || s.bent : WoodCuts.Count > 0 && WoodCuts.IsShaped(item); }
         internal float Lift(Quaternion turn, Vector3 normal)
         {
             if (!rod) return 0;
@@ -2504,7 +3135,7 @@ namespace EconomyOverhaul
         }
         private static WoodShape Make(ShipItem item)
         {
-            var s = new WoodShape { era = eras, box = WoodCuts.Box(item), pole = WoodPoles.IsPole(item), plank = WoodPlanks.IsPlank(item), rod = WoodPoles.IsRod(item), cut = WoodCuts.Count > 0 && WoodCuts.IsCut(item) };
+            var s = new WoodShape { era = eras, box = WoodCuts.Box(item), pole = WoodPoles.IsPole(item), plank = WoodPlanks.IsPlank(item), rod = WoodPoles.IsRod(item), cut = WoodCuts.Count > 0 && WoodCuts.IsCut(item), bent = WoodCuts.Count > 0 && WoodCuts.IsBent(item) };
             s.snap = s.box;
             if (s.pole)
             {
@@ -2512,7 +3143,7 @@ namespace EconomyOverhaul
                 if (s.cut) s.snap = new WoodBox { center = new Vector3(0, 0, -s.length / 2), size = new Vector3(2 * s.halfSide, 2 * s.halfSide, s.length), found = true };
             }
             else if (s.plank) { s.length = WoodPlanks.Length(item); s.halfSide = WoodPlanks.Width(item) / 2; s.halfUp = s.cut ? s.box.size.y / 2 : WoodPlanks.Thick(item) / 2; }
-            if (s.cut) s.section = WoodCuts.Section(item);
+            if (s.cut || s.bent) s.section = WoodCuts.Section(item);
             return s;
         }
     }
@@ -2526,17 +3157,17 @@ namespace EconomyOverhaul
         private static string unread; private static int builds;
         private sealed class Built
         {
-            internal Rules.ShapeTree tree; internal Rules.ShapeModel kept; internal Rules.ShapeItem shape; internal Rules.ShapeRecord shapeFor; internal int build, keptAdded = -1, keptChops = -1, shapeChops = -1, piecesKept;
+            internal Rules.ShapeTree tree; internal Rules.ShapeModel kept; internal Rules.ShapeItem shape; internal Rules.ShapeRecord shapeFor; internal int build, keptAdded = -1, keptChops = -1, shapeChops = -1, shapeBends = -1, piecesKept;
             internal float keptL, keptW, keptT; internal bool keptPole, end;
             internal Mesh mesh, ink; internal Material[] inkMats; internal int meshBuild = -1, texture = -1, steps = -1, look = -1, partsBuild = -1, stripsBuild = -1, inkBuild = -1, inkEdits = -1;
-            internal Strip[] strips; internal Rules.CutRun[] runs;
+            internal Strip[] strips, ends; internal Rules.CutRun[] runs; internal int endsBuild = -1;
             internal GameObject inkRoot, inkHeld; internal ItemRigidbody copy;
             internal readonly List<Collider> parts = new List<Collider>(), copyParts = new List<Collider>();
             internal readonly List<Mesh> partMeshes = new List<Mesh>();
             internal readonly Dictionary<int, Mesh> tints = new Dictionary<int, Mesh>();
         }
         internal struct Face { internal Vector3 o, a, c, n; internal Vector2 lo, hi; internal float half, length, width, thick, radius; internal int view, side; internal bool pole; internal Rules.ShapeView shape; }
-        internal struct Strip { internal WoodBox box; internal Quaternion turn, back; }
+        internal struct Strip { internal WoodBox box; internal Quaternion turn, back; internal int end; }
         internal static int Count => records.Count;
         internal static IEnumerable<Rules.ShapeRecord> Records => records.Values;
         internal static bool Recorded(int id) => records.Count > 0 && records.ContainsKey(id);
@@ -2547,22 +3178,29 @@ namespace EconomyOverhaul
             return records.TryGetValue(IdOf(item), out var r) ? r : null;
         }
         internal static bool IsCut(ShipItem item) { var r = Of(item); return r != null && r.Cut; }
+        internal static bool IsBent(ShipItem item) { var r = Of(item); return r != null && r.Bent; }
+        internal static bool IsShaped(ShipItem item) { var r = Of(item); return r != null && r.Shaped; }
         internal static Rules.ShapeModel Kept(ShipItem item) { var r = Of(item); return r != null ? Ready(item, r).kept : null; }
         internal static bool Marked(ShipItem item) { var r = Of(item); return r != null && r.marks.Count > 0; }
         private static Built BuiltOf(int id) { if (!built.TryGetValue(id, out var b)) built[id] = b = new Built(); return b; }
 
-        private static void Sizes(ShipItem item, out bool pole, out float length, out float width, out float thick)
+        private static void Sizes(ShipItem item, out bool pole, out float length, out float width, out float thick, Rules.ShapeRecord r = null)
         {
             pole = WoodPoles.IsPole(item);
-            if (pole) { length = Rules.PoleLengthOf(item.health); width = thick = WoodPoles.Diameter(item); return; }
-            var s = WoodPlanks.Shape(item); length = Rules.PlankLength(s.length); width = Rules.PlankWidth(s); thick = Rules.PlankThick(s.thick);
+            if (pole) { length = Rules.PoleLengthOf(item.health); width = thick = WoodPoles.Diameter(item); }
+            else { var s = WoodPlanks.Shape(item); length = Rules.PlankLength(s.length); width = Rules.PlankWidth(s); thick = Rules.PlankThick(s.thick); }
+            if (r != null && r.exact > 0) length = r.exact;
         }
         private static Built Ready(ShipItem item, Rules.ShapeRecord r)
         {
             if (!r.Cut && item)
             {
-                Sizes(item, out bool pole, out float l, out float w, out float t);
-                if (r.pole != pole || r.length != l || r.width != w || r.thick != t) { r.pole = pole; r.length = l; r.width = w; r.thick = t; r.edits++; }
+                Sizes(item, out bool pole, out float l, out float w, out float t, r);
+                if (r.pole != pole || r.length != l || r.width != w || r.thick != t)
+                {
+                    r.pole = pole; r.length = l; r.width = w; r.thick = t; r.edits++;
+                    if (r.Bent && Rules.BendTrim(r, r.Placed ? Rules.BendU(Rules.ShapeCurveOf(r, true, Rules.BendPartChord), r.along, l) : r.along + l)) r.bendEdits++;
+                }
             }
             return Ready(r, BuiltOf(r.id));
         }
@@ -2573,13 +3211,13 @@ namespace EconomyOverhaul
             {
                 b.tree = t; b.kept = Rules.ShapeTreeModel(t); b.keptAdded = t.added; b.keptChops = t.chops.Count; b.piecesKept = Rules.ShapeKeptPieces(b.kept); ClearTints(b);
             }
-            if (b.shape == null || !ReferenceEquals(b.shapeFor, r) || b.shapeChops != r.chops.Count || b.keptL != r.length || b.keptW != r.width || b.keptT != r.thick || b.keptPole != r.pole) Seed(r, b);
+            if (b.shape == null || !ReferenceEquals(b.shapeFor, r) || b.shapeChops != r.chops.Count || b.shapeBends != r.bendEdits || b.keptL != r.length || b.keptW != r.width || b.keptT != r.thick || b.keptPole != r.pole) Seed(r, b);
             return b;
         }
         private static void Seed(Rules.ShapeRecord r, Built b)
         {
             b.shape = Rules.ShapeItemOf(b.kept); b.build = ++builds; b.shapeFor = r;
-            b.shapeChops = r.chops.Count; b.keptL = r.length; b.keptW = r.width; b.keptT = r.thick; b.keptPole = r.pole;
+            b.shapeChops = r.chops.Count; b.shapeBends = r.bendEdits; b.keptL = r.length; b.keptW = r.width; b.keptT = r.thick; b.keptPole = r.pole;
             b.strips = null; b.runs = null; b.stripsBuild = -1; ClearTints(b);
         }
         internal static void Frame(ShipItem item, out Vector3 o, out Quaternion q)
@@ -2603,7 +3241,7 @@ namespace EconomyOverhaul
 
         private static Face FaceFor(ShipItem item, Rules.ShapeRecord r, int view, int side)
         {
-            Sizes(item, out bool pole, out float L, out float W, out float T);
+            Sizes(item, out bool pole, out float L, out float W, out float T, r);
             if (r != null && r.Cut) { pole = r.pole; L = r.length; W = r.width; T = r.thick; }
             view = Mathf.Clamp(view, 0, (pole ? Rules.ShapePoleViews : Rules.ShapePlankViews) - 1); side = side < 0 ? -1 : 1;
             var sv = Rules.ShapeViewOf(pole, view, L, W, T);
@@ -2620,7 +3258,7 @@ namespace EconomyOverhaul
         private static int faceView = -1, faceSide, faceEdits; private static float faceL, faceW, faceT; private static bool faceEnd;
         internal static Face FrameOf(ShipItem item, int view, int side)
         {
-            var r = Of(item); Sizes(item, out _, out float L, out float W, out float T); bool end = WoodPlanks.EndMode(item); int edits = r != null ? r.edits : -1;
+            var r = Of(item); Sizes(item, out _, out float L, out float W, out float T, r); bool end = WoodPlanks.EndMode(item); int edits = r != null ? r.edits : -1;
             if (!ReferenceEquals(item, faceFor) || !ReferenceEquals(r, faceRec) || view != faceView || side != faceSide || edits != faceEdits || L != faceL || W != faceW || T != faceT || end != faceEnd)
             {
                 face = FaceFor(item, r, view, side);
@@ -2663,7 +3301,7 @@ namespace EconomyOverhaul
             if (ReferenceEquals(underOf, kept) && (from - underFrom).sqrMagnitude < 1e-12f && (dir - underDir).sqrMagnitude < 1e-12f)
             { if (!underMet) return false; local = o + q * underAt; normal = underNormal; outer = underOuter; return true; }
             if (!ReferenceEquals(underOf, kept)) underOf = kept; underFrom = from; underDir = dir;
-            underMet = Rules.ShapeRayEnter(kept, from, dir, out float enter, out normal); underNormal = normal;
+            underMet = Rules.ShapeRayWood(kept, from, dir, out float enter, out normal); underNormal = normal;
             if (!underMet) return false;
             var p = underAt = from + dir * enter; local = o + q * p;
             Rules.DrawFaceOf(kept.record.pole, normal, out int view, out int side);
@@ -2695,14 +3333,14 @@ namespace EconomyOverhaul
             }
         }
 
-        internal static float Length(ShipItem item) { var r = Of(item); if (r == null || !r.Cut) return -1; var s = Ready(item, r).shape; return s.hi.z - s.lo.z; }
-        internal static float Width(ShipItem item) { var r = Of(item); if (r == null || !r.Cut) return -1; var s = Ready(item, r).shape; return s.hi.x - s.lo.x; }
+        internal static float Length(ShipItem item) { var r = Of(item); if (r == null) return -1; if (!r.Cut) return r.exact > 0 ? r.exact : -1; var s = Ready(item, r).shape; return s.straightHi.z - s.straightLo.z; }
+        internal static float Width(ShipItem item) { var r = Of(item); if (r == null || !r.Cut) return -1; var s = Ready(item, r).shape; return s.straightHi.x - s.straightLo.x; }
         internal static double Volume(ShipItem item) { var r = Of(item); return r != null && r.Cut ? Ready(item, r).shape.volume : -1; }
-        internal static Vector2[] Section(ShipItem item) { var r = Of(item); return r != null && r.Cut ? Ready(item, r).shape.section : null; }
+        internal static Vector2[] Section(ShipItem item) { var r = Of(item); return r != null && r.Shaped ? Ready(item, r).shape.section : null; }
         internal static WoodBox Box(ShipItem item)
         {
             var r = records.Count > 0 && (WoodPlanks.IsPlank(item) || WoodPoles.IsPole(item)) ? Of(item) : null;
-            if (r != null && r.Cut) { var s = Ready(item, r).shape; return new WoodBox { center = (s.lo + s.hi) / 2, size = s.hi - s.lo, found = true }; }
+            if (r != null && r.Shaped) { var s = Ready(item, r).shape; return new WoodBox { center = (s.lo + s.hi) / 2, size = s.hi - s.lo, found = true }; }
             var box = item ? item.GetComponent<BoxCollider>() : null;
             return box ? new WoodBox { center = box.center, size = box.size, found = true } : default;
         }
@@ -2710,26 +3348,39 @@ namespace EconomyOverhaul
         internal static bool FloatBox(ShipItem item, out Vector3 centre, out Vector3 size, out Quaternion turn)
         {
             centre = size = Vector3.zero; turn = Quaternion.identity;
-            return records.Count > 0 && (WoodPlanks.IsPlank(item) || WoodPoles.IsPole(item)) && IsCut(item) && Equivalent(item, true, out centre, out size, out turn);
+            return records.Count > 0 && (WoodPlanks.IsPlank(item) || WoodPoles.IsPole(item)) && IsShaped(item) && Equivalent(item, true, out centre, out size, out turn);
+        }
+        internal static bool PoleCurve(ShipItem pole, float length, List<Vector3> into)
+        {
+            into.Clear(); var r = records.Count > 0 && WoodPoles.IsPole(pole) ? Of(pole) : null;
+            return r != null && r.Bent && Rules.BendPolePoints(r, length, into);
+        }
+        internal static bool FloatCurve(ShipItem item, out Vector3[] points, out float[] shares, out Vector3 up)
+        {
+            points = null; shares = null; up = Vector3.up;
+            var r = records.Count > 0 && (WoodPlanks.IsPlank(item) || WoodPoles.IsPole(item)) ? Of(item) : null;
+            if (r == null || !r.Bent) return false;
+            var s = Ready(item, r).shape; if (s.floats == null || s.floats.Length == 0) return false;
+            points = s.floats; shares = s.floatShares; up = s.floatUp; return true;
         }
         private static bool Equivalent(ShipItem item, bool span, out Vector3 centre, out Vector3 size, out Quaternion turn)
         {
             turn = Quaternion.identity;
             var r = records.Count > 0 && (WoodPlanks.IsPlank(item) || WoodPoles.IsPole(item)) ? Of(item) : null;
-            if (r != null && r.Cut) { var s = Ready(item, r).shape; centre = s.massCentre; size = span ? s.floatSize : s.massSize; turn = s.massTurn; return true; }
+            if (r != null && r.Shaped) { var s = Ready(item, r).shape; centre = s.massCentre; size = span ? s.floatSize : s.massSize; turn = s.massTurn; return true; }
             var box = item ? item.GetComponent<BoxCollider>() : null;
             centre = box ? box.center : Vector3.zero; size = box ? box.size : Vector3.zero;
             return box;
         }
         internal static bool Stub(ShipItem rod, ref Bounds bounds)
         {
-            var r = Of(rod); if (r == null || !r.Cut) return false;
+            var r = Of(rod); if (r == null || !r.Shaped) return false;
             bounds = new Bounds(Ready(rod, r).shape.stub, Vector3.one * Rules.CutBoxSize); return true;
         }
         internal static bool TrueBox(ShipItem rod, ItemRigidbody copy, out Vector3 centre, out Vector3 size)
         {
             centre = size = Vector3.zero; var box = copy ? WoodFields.BoxCol(copy) : null;
-            if (!box || records.Count == 0 || !(WoodPlanks.IsPlank(rod) || WoodPoles.IsPole(rod)) || !IsCut(rod)) return false;
+            if (!box || records.Count == 0 || !(WoodPlanks.IsPlank(rod) || WoodPoles.IsPole(rod)) || !IsShaped(rod)) return false;
             centre = box.center; size = box.size; var t = Box(rod); box.center = t.center; box.size = t.size;
             return true;
         }
@@ -2751,10 +3402,51 @@ namespace EconomyOverhaul
             }
             strips = b.strips; runs = b.runs; return strips.Length;
         }
-        internal static float Slack(ShipItem item) { var r = Of(item); return r != null && r.Cut ? Ready(item, r).shape.slack : 0; }
+        internal static int BentEnds(ShipItem item, out Strip[] ends)
+        {
+            ends = null; var r = Of(item); if (r == null || !r.Bent) return 0;
+            var b = Ready(item, r);
+            if (b.ends == null || b.endsBuild != b.build)
+            {
+                var c = b.shape.curve; float l = r.Cut ? -b.shape.straightLo.z : r.length, head = l, tail = 0;
+                foreach (var k in r.bends)
+                {
+                    float s = Rules.BendOwn(c, r.along, k.from), e = Rules.BendOwn(c, r.along, k.End);
+                    if (e <= 0 || s >= l) continue;
+                    head = Mathf.Min(head, Mathf.Max(0, s)); tail = Mathf.Max(tail, Mathf.Min(l, e));
+                }
+                head = Mathf.Clamp(Mathf.Max(head, Rules.BendGrid), 0, l); tail = Mathf.Clamp(Mathf.Min(tail, l - Rules.BendGrid), 0, l);
+                var q = c != null ? c.TurnAt(-l) : Quaternion.identity; var back = Quaternion.Inverse(q); float run = l - tail;
+                var mid = Rules.BendPoint(c, tail) + q * new Vector3(0, 0, -run / 2);
+                b.ends = r.Cut && !r.pole ? CutEnds(b, c, head, tail, l, q) : new[]
+                {
+                    new Strip { box = new WoodBox { center = new Vector3(0, 0, -head / 2), size = new Vector3(r.width, r.thick, head), found = true }, turn = Quaternion.identity, back = Quaternion.identity, end = 1 },
+                    new Strip { box = new WoodBox { center = back * mid, size = new Vector3(r.width, r.thick, run), found = true }, turn = q, back = back, end = -1 },
+                };
+                b.endsBuild = b.build;
+            }
+            ends = b.ends; return ends.Length;
+        }
+        private static Strip[] CutEnds(Built b, Rules.ShapeCurve c, float head, float tail, float l, Quaternion q)
+        {
+            var s = b.shape; var found = Rules.BendEndStraights(Rules.ShapeStraights(b.kept, s, out _), head, tail, l);
+            float thick = s.straightHi.y - s.straightLo.y, mid = (s.straightHi.y + s.straightLo.y) / 2;
+            var q0 = c != null ? c.TurnAt(0) : Quaternion.identity; var far = new Vector3(0, 0, -l);
+            Vector3 p0 = c != null ? c.Place(Vector3.zero) : Vector3.zero, pl = c != null ? c.Place(far) : far;
+            var ends = new Strip[found.Length];
+            for (int i = 0; i < found.Length; i++)
+            {
+                Rules.CutStrip(found[i].s, thick, out var centre, out var sq, out var size); centre.y = mid;
+                bool atTail = found[i].tail; var turn = (atTail ? q : q0) * sq; var at = atTail ? pl + q * (centre - far) : p0 + q0 * centre; var back = Rules.CutBack(turn);
+                ends[i] = new Strip { box = new WoodBox { center = back * at, size = size, found = true }, turn = turn, back = back, end = found[i].end };
+            }
+            return ends;
+        }
+        internal static void Unfit(ShipItem item) { var r = Of(item); if (r != null && r.exact > 0 && !r.Cut) r.exact = 0; }
+        internal static float Slack(ShipItem item) { var r = Of(item); return r != null && r.Shaped ? Ready(item, r).shape.slack : 0; }
         internal static void Solid(ShipItem item, ref Rules.RidePiece p)
         {
-            var r = Of(item); if (r == null || !r.Cut) return;
+            var r = Of(item); if (r == null || !r.Shaped) return;
             var s = Ready(item, r).shape; p.hulls = s.hulls; p.skin = s.skin; p.section = s.section;
         }
         internal static bool Parted(ShipItem item) => built.Count > 0 && built.TryGetValue(IdOf(item), out var b) && b.parts.Count > 0;
@@ -2768,7 +3460,7 @@ namespace EconomyOverhaul
 
         internal static Mesh CutMesh(ShipItem plank, Rules.PlankShape s, int texture)
         {
-            var r = Of(plank); if (r == null || !r.Cut || r.pole) return null;
+            var r = Of(plank); if (r == null || !r.Shaped || r.pole) return null;
             var b = Ready(plank, r);
             if (b.mesh && b.meshBuild == b.build && b.texture == texture && b.look == s.look) return b.mesh;
             if (b.mesh) UnityEngine.Object.Destroy(b.mesh);
@@ -2777,14 +3469,15 @@ namespace EconomyOverhaul
         }
         internal static Mesh CutPoleMesh(ShipItem pole, int steps, int texture)
         {
-            var r = Of(pole); if (r == null || !r.Cut || !r.pole) return null;
+            var r = Of(pole); if (r == null || !r.Shaped || !r.pole) return null;
             var b = Ready(pole, r);
             if (b.mesh && b.meshBuild == b.build && b.texture == texture && b.steps == steps) return b.mesh;
             if (b.mesh) UnityEngine.Object.Destroy(b.mesh);
             b.mesh = Look(r, b, texture, 0); b.meshBuild = b.build; b.texture = texture; b.steps = steps; b.look = -1;
             return b.mesh;
         }
-        private static readonly List<Vector3> slab = new List<Vector3>(), slabAbove = new List<Vector3>(), slabBelow = new List<Vector3>();
+        private static readonly List<Vector3> slab = new List<Vector3>(), slabAbove = new List<Vector3>(), slabBelow = new List<Vector3>(), bentPoly = new List<Vector3>();
+        private static readonly List<Vector3[]> bentPieces = new List<Vector3[]>();
         private static void Split(List<Vector3> poly, float z, List<Vector3> above, List<Vector3> below)
         {
             above.Clear(); below.Clear(); int n = poly.Count;
@@ -2820,6 +3513,7 @@ namespace EconomyOverhaul
             void Emit(List<Vector3> poly, int kind, Vector3 normal, bool smooth)
             {
                 if (poly.Count < 3) return;
+                if (s.curve != null) { EmitBent(poly, kind, normal, smooth); return; }
                 int start = v.Count;
                 foreach (var p in poly)
                 {
@@ -2832,6 +3526,28 @@ namespace EconomyOverhaul
                     int i0 = start, i1 = start + i, i2 = start + i + 1;
                     if (Vector3.Dot(Vector3.Cross(v[i1] - v[i0], v[i2] - v[i0]), normal) >= 0) { tri.Add(i0); tri.Add(i1); tri.Add(i2); }
                     else { tri.Add(i0); tri.Add(i2); tri.Add(i1); }
+                }
+            }
+            void EmitBent(List<Vector3> poly, int kind, Vector3 normal, bool smooth)
+            {
+                bentPoly.Clear(); foreach (var p in poly) bentPoly.Add(s.ToItem(p));
+                bentPieces.Clear(); Rules.BendCut(s.curve, bentPoly, bentPieces);
+                foreach (var piece in bentPieces)
+                {
+                    int start = v.Count; float mid = 0; foreach (var q in piece) mid += q.z; mid /= piece.Length;
+                    var outward = s.curve.TurnAt(mid) * normal;
+                    foreach (var q in piece)
+                    {
+                        var solid = Rules.ShapeFromItem(q, s.flip, s.origin); var radial = new Vector3(solid.x, solid.y, 0);
+                        v.Add(s.curve.Place(q)); uv.Add(Uv(solid, kind));
+                        n.Add(s.curve.TurnAt(q.z) * (smooth && radial.sqrMagnitude > 1e-12f ? Rules.ShapeTurnToItem(radial.normalized, s.flip) : normal));
+                    }
+                    for (int i = 1; i + 1 < piece.Length; i++)
+                    {
+                        int i0 = start, i1 = start + i, i2 = start + i + 1;
+                        if (Vector3.Dot(Vector3.Cross(v[i1] - v[i0], v[i2] - v[i0]), outward) >= 0) { tri.Add(i0); tri.Add(i1); tri.Add(i2); }
+                        else { tri.Add(i0); tri.Add(i2); tri.Add(i1); }
+                    }
                 }
             }
             foreach (var f in s.outer)
@@ -2863,7 +3579,7 @@ namespace EconomyOverhaul
             var v = new List<Vector3>(); var t = new List<int>();
             foreach (var f in p.faces)
             {
-                int start = v.Count; foreach (var q in f) v.Add(s.ToItem(q));
+                int start = v.Count; foreach (var q in f) v.Add(s.partsInItem ? q : s.ToItem(q));
                 for (int i = 1; i + 1 < f.Length; i++) { t.Add(start); t.Add(start + i); t.Add(start + i + 1); }
             }
             var m = new Mesh { name = PartName }; m.SetVertices(v); m.SetTriangles(t, 0); m.RecalculateBounds(); m.RecalculateNormals();
@@ -2876,7 +3592,7 @@ namespace EconomyOverhaul
             int id = IdOf(item); records.TryGetValue(id, out var r); built.TryGetValue(id, out var b);
             if (r == null) { if (b != null) { ClearParts(item, b); ClearInk(item, b); ClearTints(b); } return; }
             b = Ready(item, r);
-            if (r.Cut) Parts(item, b); else ClearParts(item, b);
+            if (r.Shaped) Parts(item, b); else ClearParts(item, b);
             Ink(item, r, b);
         }
         private static void Parts(ShipItem item, Built b)
@@ -2963,7 +3679,7 @@ namespace EconomyOverhaul
         {
             bool end = WoodPlanks.EndMode(item); if (b.end != end) { b.end = end; b.inkBuild = -1; ClearTints(b); }
             var lines = MapChartTextureRenderer.instance ? MapChartTextureRenderer.instance.lineColors : null;
-            if (r.marks.Count == 0 || lines == null || lines.Length < 2) { ClearInk(item, b); return; }
+            if (r.marks.Count == 0 || r.Bent || lines == null || lines.Length < 2) { ClearInk(item, b); return; }
             if (!b.ink || b.inkBuild != b.build || b.inkEdits != r.edits)
             {
                 var v = new List<Vector3>(); var nor = new List<Vector3>(); var byColour = new SortedDictionary<int, List<int>>(); var faces = new Dictionary<int, Face>(); int locked = r.Locked;
@@ -3003,7 +3719,7 @@ namespace EconomyOverhaul
 
         internal static int PieceAt(ShipItem item, GoPointer pointer)
         {
-            var r = Of(item); if (r == null || r.marks.Count == 0 || !pointer || WoodFields.Hit == null) return -1;
+            var r = Of(item); if (r == null || r.marks.Count == 0 || r.Bent || !pointer || WoodFields.Hit == null) return -1;
             var hit = WoodFields.Hit(pointer); var c = hit.collider; if (!c) return -1;
             var t = item.transform; var ct = c.transform; if (ct != t && ct.parent != t) return -1;
             var b = Ready(item, r); var m = b.kept; if (b.piecesKept < 2) return -1;
@@ -3088,13 +3804,53 @@ namespace EconomyOverhaul
             locked = false; var r = Of(item); if (r == null) return 0;
             int n = Rules.ShapeErase(r, view, side, at, out locked);
             if (n == 0) return 0;
-            if (!r.Cut && r.marks.Count == 0)
+            if (!r.Shaped && r.marks.Count == 0)
             {
                 records.Remove(r.id);
                 if (built.TryGetValue(r.id, out var b)) { ClearInk(item, b); ClearTints(b); Free(b); built.Remove(r.id); }
             }
             else Ink(item, r, Ready(item, r));
             return n;
+        }
+
+        internal static bool Unread => unread != null;
+        internal static Rules.ShapeCurve CurveOf(ShipItem item) { var r = Of(item); return r != null && r.Bent ? Ready(item, r).shape.curve : null; }
+        internal static bool BendsChanged(ShipItem item, Rules.ShapeRecord r)
+        {
+            r.bendEdits++;
+            if (r.marks.Count > 0 || r.chops.Count > 0 || r.bends.Count > 0 || r.Placed) return false;
+            records.Remove(r.id); return true;
+        }
+        private static readonly List<Vector3> bandA = new List<Vector3>(), bandB = new List<Vector3>(), bandC = new List<Vector3>(), bandD = new List<Vector3>();
+        internal static void Band(ShipItem item, float a0, float a1, float lift, List<Vector3> v, List<int> tri)
+        {
+            var r = Of(item); var s = r != null && r.Shaped ? Ready(item, r).shape : null; var curve = s?.curve;
+            if (s != null) { foreach (var f in s.outer) { bandA.Clear(); foreach (var q in f.poly) bandA.Add(s.ToItem(q)); BandFace(curve, Rules.ShapeTurnToItem(f.normal, s.flip), a0, a1, lift, v, tri); } return; }
+            Sizes(item, out bool pole, out float l, out float w, out float t);
+            var solid = Rules.ShapeSolidOf(new Rules.ShapeRecord { pole = pole, length = l, width = w, thick = t });
+            for (int k = 0; k < solid.faces.Count; k++) { bandA.Clear(); bandA.AddRange(solid.faces[k]); BandFace(null, solid.normals[k], a0, a1, lift, v, tri); }
+        }
+        private static void BandFace(Rules.ShapeCurve curve, Vector3 normal, float a0, float a1, float lift, List<Vector3> v, List<int> tri)
+        {
+            Split(bandA, -a0, bandB, bandC); Split(bandC, -a1, bandD, bandB);
+            if (bandD.Count < 3) return;
+            if (curve == null) { BandPiece(bandD, normal, normal * lift, v, tri); return; }
+            bentPieces.Clear(); Rules.BendCut(curve, bandD, bentPieces);
+            foreach (var piece in bentPieces)
+            {
+                float mid = 0; foreach (var q in piece) mid += q.z; mid /= piece.Length;
+                var n = curve.TurnAt(mid) * normal; bandB.Clear(); foreach (var q in piece) bandB.Add(curve.Place(q));
+                BandPiece(bandB, n, n * lift, v, tri);
+            }
+        }
+        private static void BandPiece(List<Vector3> poly, Vector3 normal, Vector3 lift, List<Vector3> v, List<int> tri)
+        {
+            int start = v.Count; foreach (var q in poly) v.Add(q + lift);
+            for (int i = 1; i + 1 < poly.Count; i++)
+            {
+                int i0 = start, i1 = start + i, i2 = start + i + 1;
+                if (Vector3.Dot(Vector3.Cross(v[i1] - v[i0], v[i2] - v[i0]), normal) >= 0) { tri.Add(i0); tri.Add(i1); tri.Add(i2); } else { tri.Add(i0); tri.Add(i2); tri.Add(i1); }
+            }
         }
 
         internal static void Reset()
@@ -3481,7 +4237,7 @@ namespace EconomyOverhaul
                 GPButtonSettingsCheckbo box = null; foreach (var x in settings.GetComponentsInChildren<GPButtonSettingsCheckbo>(true)) if (x.text && x.text.transform.IsChildOf(x.transform)) { box = x; break; }
                 TextMesh label = null; foreach (var x in settings.GetComponentsInChildren<TextMesh>(true)) if (x.text.Contains("mute sound") && !InButton(x.transform, settings.transform)) { label = x; break; }
                 GPButtonSliderVolume slide = null; foreach (var x in settings.GetComponentsInChildren<GPButtonSliderVolume>(true)) if (x.text && x.text.transform.IsChildOf(x.transform) && (slide == null || x.extraText && !slide.extraText)) slide = x;
-                var bg = settings.transform.Find("bg"); var paper = bg ? bg.GetComponent<MeshRenderer>() : null;
+                var bg = settings.transform.Find("bg"); if (!bg) bg = settings.transform.Find("_panel mid/bg"); var paper = bg ? bg.GetComponent<MeshRenderer>() : null;
                 if (!drop || !entry || !box || !label || !paper || !slide) throw new InvalidOperationException("the settings menu's list button, list entry, checkbox, slider, label or board not found");
                 var back = Quaternion.Inverse(menu.transform.rotation);
                 hold = new GameObject("wood draw panel hold"); hold.SetActive(false);
@@ -3812,6 +4568,7 @@ namespace EconomyOverhaul
         internal static bool Open(ShipItem piece, PickupableItem kit)
         {
             var m = MapTableCamera.instance; if (!m || !kit || !Markable(piece)) return false;
+            if (WoodShape.IsBent(piece)) { Notice.Show(Rules.BendStraightFirst); return false; }
             bool clicked = WoodFace.Hit(piece, kit.held, out var face, out var at);
             Adopt(m, piece, kit.transform.position, clicked ? face : Facing(piece), clicked, at);
             m.EnableMapCam(piece, kit, kitSide);
@@ -4436,6 +5193,7 @@ namespace EconomyOverhaul
         internal static string BlockReason(ShipItem item)
         {
             if (item.nailed) return Rules.CutNailed;
+            if (WoodShape.IsBent(item)) return Rules.BendStraightFirst;
             if (PoleCarry.Riding(item) || PoleCarry.Carries(item) || PoleCarry.ThingsOn(item, false)) return Rules.CutLoaded;
             return WoodCuts.Marked(item) ? null : Rules.CutNoPath;
         }
@@ -4451,8 +5209,13 @@ namespace EconomyOverhaul
             if (part < 0) { if (!ReferenceEquals(Aimed, null)) Aimed = null; AimedPiece = -1; return; }
             if (!ReferenceEquals(Aimed, item)) Aimed = item;
             AimedPiece = part;
+            var m = TintMaterial(pointer);
+            if (m) WoodCuts.DrawTint(item, part, m);
+        }
+        internal static Material TintMaterial(GoPointer pointer)
+        {
             if (!tint && !tintTried) { tintTried = true; tint = MakeTint(pointer); }
-            if (tint) WoodCuts.DrawTint(item, part, tint);
+            return tint;
         }
         private static Material MakeTint(GoPointer pointer)
         {

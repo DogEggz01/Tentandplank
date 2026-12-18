@@ -118,23 +118,12 @@ namespace TentandPlank
                 r20 * r20 * a + r21 * r21 * b + r22 * r22 * c + mass * (at.x * at.x + at.y * at.y));
         }
         public static Vector3 GroupInertia(Vector3 sum, float bodyMass, float groupMass) => groupMass > 0 ? sum * (bodyMass / groupMass) : sum;
-        public const float RestUp = .7071f, LieFacing = .05f;
         public struct RestBox
         {
             public Vector3 c, x, y, z, h;
             public Vector3 Axis(int k) => k == 0 ? x : k == 1 ? y : z;
             public float Reach(Vector3 l) => h.x * Math.Abs(Vector3.Dot(x, l)) + h.y * Math.Abs(Vector3.Dot(y, l)) + h.z * Math.Abs(Vector3.Dot(z, l));
             public static RestBox Of(Vector3 c, Quaternion turn, Vector3 h) => new RestBox { c = c, x = turn * Vector3.right, y = turn * Vector3.up, z = turn * Vector3.forward, h = h };
-        }
-        public static bool BoxRests(RestBox lower, RestBox upper, float near) => RestsOn(lower, upper, near) && BoxesTouch(lower, upper, near);
-        public static bool PieceRests(RidePiece lower, RidePiece upper, float near) => RestsOn(lower.box, upper.box, near) && PiecesTouch(lower, upper, near);
-        private static bool RestsOn(RestBox lower, RestBox upper, float near)
-        {
-            var d = upper.c - lower.c; float reach = lower.h.magnitude + upper.h.magnitude + near;
-            if (d.sqrMagnitude > reach * reach) return false;
-            int top = 0; for (int k = 1; k < 3; k++) if (Math.Abs(lower.Axis(k).y) > Math.Abs(lower.Axis(top).y)) top = k;
-            var n = lower.Axis(top); if (n.y < 0) n = -n;
-            return !(n.y < RestUp || Math.Abs(Vector3.Dot(d, n) - upper.Reach(n) - lower.h[top]) > near);
         }
         public const float SideOverlap = .05f, TouchGap = .0505f;
         public static bool BoxesTouch(RestBox a, RestBox b, float gap)
@@ -194,8 +183,6 @@ namespace TentandPlank
             return b0 - a1 > g || a0 - b1 > g;
         }
         private static Vector3 PieceLocal(RidePiece on, Vector3 w) { var l = w - on.at; return new Vector3(Vector3.Dot(l, on.box.x), Vector3.Dot(l, on.box.y), Vector3.Dot(l, on.box.z)); }
-        private static float PieceLift(RidePiece item, Vector3 n) =>
-            item.section != null ? ShapeLift(item.section, Vector3.Dot(item.box.x, n), Vector3.Dot(item.box.y, n)) : RestLift(Vector3.Dot(item.box.x, n), Vector3.Dot(item.box.y, n), item.halfSide, item.halfUp, item.pole);
         private static bool OnSkin(RidePiece on, RidePiece item, float near)
         {
             var s = on.skin; var q = PieceLocal(on, item.at); int best = -1; float gap = float.MaxValue;
@@ -207,17 +194,6 @@ namespace TentandPlank
                 if (g < gap) { gap = g; best = f; }
             }
             return best >= 0 && -Vector3.Dot(BoxLocal(on.box, item.box.z), s.normal[best]) > .9f;
-        }
-        private static bool LiesOnSkin(RidePiece on, RidePiece item, float near)
-        {
-            var s = on.skin; var q = PieceLocal(on, item.at); var into = BoxLocal(on.box, item.box.z);
-            for (int f = 0; f < s.Count; f++)
-            {
-                var n = s.normal[f]; if (Vector3.Dot(into, n) > -LieFacing) continue;
-                float d = Vector3.Dot(n, q) - s.offset[f]; if (d < -near || d < -s.half[f] || s.Off(f, q) > near) continue;
-                if (Math.Abs(d - PieceLift(item, on.box.x * n.x + on.box.y * n.y + on.box.z * n.z)) <= near) return true;
-            }
-            return false;
         }
         public static RidePiece Ride(Vector3 at, Quaternion turn, bool boxed, Vector3 centre, Vector3 size)
         {
@@ -247,42 +223,96 @@ namespace TentandPlank
             var toLine = new Vector3(-q.x, -q.y, 0);
             return toLine.magnitude > .01f && Vector3.Dot(into, toLine.normalized) > .7f;
         }
-        public static bool LiesOnFace(RidePiece on, RidePiece item, float near)
-        {
-            if (!item.rod || !on.boxed) return false;
-            if (on.skin != null) return LiesOnSkin(on, item, near);
-            var q = BoxLocal(on.box, item.at - on.box.c); var into = BoxLocal(on.box, item.box.z); var h = on.box.h;
-            for (int k = 0; k < 3; k++)
-            {
-                int a = (k + 1) % 3, b = (k + 2) % 3;
-                if (Math.Abs(q[a]) > h[a] + near || Math.Abs(q[b]) > h[b] + near) continue;
-                float side = q[k] >= 0 ? 1 : -1;
-                if (into[k] * side > -LieFacing) continue;
-                var n = on.box.Axis(k) * side;
-                if (Math.Abs(side * q[k] - h[k] - PieceLift(item, n)) <= near) return true;
-            }
-            return false;
-        }
-        public static bool FaceOn(RidePiece on, RidePiece item, float near) => (on.plank ? OnBoxFace(on, item, near) : on.pole && OnPoleSide(on, item, near)) || LiesOnFace(on, item, near);
+        public static bool FaceOn(RidePiece on, RidePiece item, float near) => on.plank ? OnBoxFace(on, item, near) : on.pole && OnPoleSide(on, item, near);
         public static bool Beneath(RidePiece piece, RidePiece thing, float near) => piece.boxed && thing.boxed && thing.box.c.y + thing.box.Reach(Vector3.up) <= piece.box.c.y - piece.box.Reach(Vector3.up) + near;
         public static bool Rides(RidePiece on, RidePiece item, float gap)
         {
             float r = on.reach + 2 * gap + item.reach;
-            if ((!on.boxed || (item.at - on.box.c).sqrMagnitude <= r * r) && FaceOn(on, item, gap)) return true;
-            if (!item.nailed || !on.boxed || !item.boxed || !(on.plank || on.pole) || !(item.plank || item.pole)) return false;
-            float m = on.reach + item.reach + gap;
-            return (item.box.c - on.box.c).sqrMagnitude <= m * m && PiecesTouch(on, item, gap);
+            return (!on.boxed || (item.at - on.box.c).sqrMagnitude <= r * r) && FaceOn(on, item, gap);
         }
-        public static bool[] KeptRiders(int[] via, bool[] nailed)
+        public static bool Touching(RidePiece a, RidePiece b, float gap)
         {
-            var kept = new bool[via.Length];
-            for (bool more = true; more;)
+            if (!a.boxed || !b.boxed) return false;
+            float m = a.reach + b.reach + gap;
+            return (b.box.c - a.box.c).sqrMagnitude <= m * m && PiecesTouch(a, b, gap);
+        }
+        public static List<List<int>> TouchParts(int count, Func<int, int, bool> touch)
+        {
+            var parts = new List<List<int>>(); var seen = new bool[count]; var open = new Queue<int>();
+            for (int s = 0; s < count; s++)
             {
-                more = false;
-                for (int i = 0; i < via.Length; i++)
-                    if (!kept[i] && nailed[i] && (via[i] == -1 || via[i] >= 0 && via[i] < via.Length && kept[via[i]])) { kept[i] = true; more = true; }
+                if (seen[s]) continue;
+                var part = new List<int>(); seen[s] = true; open.Enqueue(s);
+                while (open.Count > 0)
+                {
+                    int i = open.Dequeue(); part.Add(i);
+                    for (int j = 0; j < count; j++) if (!seen[j] && touch(i, j)) { seen[j] = true; open.Enqueue(j); }
+                }
+                parts.Add(part);
             }
-            return kept;
+            return parts;
+        }
+        public const string GroupsHead = "g1";
+        public static string GroupsWrite(IEnumerable<IList<int>> groups)
+        {
+            var text = new System.Text.StringBuilder(GroupsHead);
+            foreach (var g in groups)
+            {
+                if (g == null || g.Count < 2) continue;
+                text.Append('\n');
+                for (int i = 0; i < g.Count; i++) { if (i > 0) text.Append(' '); text.Append(g[i].ToString(CultureInfo.InvariantCulture)); }
+            }
+            return text.ToString();
+        }
+        public static List<List<int>> GroupsRead(string text, out bool known)
+        {
+            var groups = new List<List<int>>(); known = false;
+            if (string.IsNullOrEmpty(text)) return groups;
+            var lines = text.Split('\n');
+            if (lines[0].Trim() != GroupsHead) return groups;
+            known = true;
+            var taken = new HashSet<int>();
+            for (int l = 1; l < lines.Length; l++)
+            {
+                var g = new List<int>();
+                foreach (var part in lines[l].Split(new[] { ' ', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+                    if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) && id > 0 && taken.Add(id)) g.Add(id);
+                if (g.Count >= 2) groups.Add(g); else foreach (var id in g) taken.Remove(id);
+            }
+            return groups;
+        }
+        public const float TapLongest = .6f;
+        public const float GroupGap = .0205f, SwingDepth = 60, SwingSpeed = 550, SwingTime = 2 * SwingDepth / SwingSpeed;
+        public static float SwingAngle(float t) => t <= 0 || t >= SwingTime ? 0 : -SwingSpeed * Math.Min(t, SwingTime - t);
+        public struct KeyTap
+        {
+            private bool down, spoiled; private float at;
+            public bool Step(bool held, bool spoil, float now)
+            {
+                if (held)
+                {
+                    if (!down) { down = true; spoiled = false; at = now; }
+                    if (spoil || now - at > TapLongest) spoiled = true;
+                    return false;
+                }
+                bool act = down && !spoiled; down = false; spoiled = false;
+                return act;
+            }
+        }
+        public const string GroupTooFew = "At least 2 pieces", GroupFixFirst = "Nail or attach it first", GroupCantHere = "Can't group it here",
+            GroupMixed = "All on one ship, or all off ships", GroupEnded = "Left the group: the group ended";
+        public static string GroupSelected(int count, string make) => "Selected " + count + (count >= 2 ? ": " + make + " makes the group" : "");
+        public static string GroupUnselected(int count) => "Unselected (" + count + " selected)";
+        public static string GroupMade(int count) => "Group made: " + count + " pieces";
+        public static string GroupAdded(int count) => "Added to the group: " + count + " pieces";
+        public static string GroupApart(int count) => "Not touching: " + count + (count == 1 ? " piece" : " pieces");
+        public static string GroupLeft(int left, int groups) =>
+            groups == 0 ? GroupEnded : groups > 1 ? "Left the group: it split in " + (groups == 2 ? "two" : groups.ToString(CultureInfo.InvariantCulture)) : "Left the group (" + left + " left)";
+        public static List<(string key, string what)> GroupHintLines(string select, string make, bool grouped, bool selected, int count, bool onGroup)
+        {
+            var lines = new List<(string, string)> { (select, grouped ? "leave group" : selected ? "unselect" : "group") };
+            if (count > 0) lines.Add((make, onGroup ? "add to this group" : "make group (" + count + ")"));
+            return lines;
         }
         public const int GroupNone = 0, GroupRider = 1, GroupBase = 2, GroupHeld = 3, GroupLoose = 4, GroupLinkTop = 16383, GroupWhole = 16777216;
         public const float GroupRiderMark = -1048576, GroupBaseMark = -2097152, GroupHeldMark = -2097153, GroupLooseMark = -3145728;
@@ -326,9 +356,33 @@ namespace TentandPlank
         public const int PlankMaxThickSteps = PlankGridSizes, PlankGridCodes = PlankOldGridSizes + 1, PlankThickCodes = PlankMaxThickSteps + 1, PlankCodeSpan = PlankLooks * PlankLengthCodes * PlankWidthCodes * 2, PlankBaseSpan = PlankLooks * PlankLengthCodes * 2;
         public struct PlankShape { public int look, length, width, grid, thick; public bool end; }
         public static bool PlankTable(bool sold, bool nailed, bool placement, bool wallItemHeld) => sold && nailed && placement && !wallItemHeld;
+        public const float PlankShortest = .15f, PlankFineStep = .05f;
+        public const int PlankFineLengths = 42, PlankFineStart = 1000, PlankWidthKinds = PlankWidthCodes + PlankGridSizes, PlankFineSpan = PlankLooks * 2 * PlankWidthKinds * PlankThickCodes,
+            PlankFineBottom = -(PlankFineStart + PlankFineLengths * PlankFineSpan - 1), PlankAllLengths = PlankLengthCodes + PlankFineLengths;
+        public static int PlankFives(int code)
+        {
+            if (code >= 1 && code < PlankLengthCodes) return PlankFivesOf(PlankMinLength) + 2 * (code - 1);
+            if (code < PlankLengthCodes || code >= PlankAllLengths) return 0;
+            int k = code - PlankLengthCodes, below = PlankFivesOf(PlankMinLength) - PlankFivesOf(PlankShortest);
+            return k < below ? PlankFivesOf(PlankShortest) + k : PlankFivesOf(PlankMinLength) + 1 + 2 * (k - below);
+        }
+        public static int PlankFivesOf(float metres) => (int)Math.Round(metres / PlankFineStep);
+        public static int PlankCodeOfFives(int fives)
+        {
+            int least = PlankFivesOf(PlankShortest), half = PlankFivesOf(PlankMinLength);
+            fives = Clamp(fives, least, PlankFivesOf(PlankMaxLength));
+            if (fives < half) return PlankLengthCodes + fives - least;
+            if ((fives - half) % 2 == 0) return 1 + (fives - half) / 2;
+            return PlankLengthCodes + half - least + (fives - half - 1) / 2;
+        }
         public static float PlankCode(PlankShape s)
         {
-            int grid = Clamp(s.grid, 0, PlankGridSizes), thick = Clamp(s.thick, 0, PlankMaxThickSteps), look = Clamp(s.look, 0, PlankLooks - 1), length = Clamp(s.length, 0, PlankLengthCodes - 1), end = s.end ? 1 : 0;
+            int grid = Clamp(s.grid, 0, PlankGridSizes), thick = Clamp(s.thick, 0, PlankMaxThickSteps), look = Clamp(s.look, 0, PlankLooks - 1), length = Clamp(s.length, 0, PlankAllLengths - 1), end = s.end ? 1 : 0;
+            if (length >= PlankLengthCodes)
+            {
+                int kind = grid > 0 ? PlankWidthCodes + grid - 1 : (Clamp(s.width, PlankMinWidthSteps, PlankMaxWidthSteps) + PlankWidthCodes) % PlankWidthCodes;
+                return -(PlankFineStart + look + PlankLooks * (end + 2 * (kind + PlankWidthKinds * (thick + PlankThickCodes * (length - PlankLengthCodes)))));
+            }
             if (grid > 0 && (grid > PlankOldGridSizes || thick > PlankOldGridSizes))
                 return PlankGridStart + ((grid - 1) * PlankThickCodes + thick) * PlankBaseSpan + look + PlankLooks * (length + PlankLengthCodes * end);
             int field = grid > 0 ? 0 : (Clamp(s.width, PlankMinWidthSteps, PlankMaxWidthSteps) + PlankWidthCodes) % PlankWidthCodes;
@@ -339,8 +393,16 @@ namespace TentandPlank
             PlankGridStart = PlankThickStart + (PlankMaxThickSteps - PlankOldGridSizes) * PlankCodeSpan, PlankTopCode = PlankGridStart + PlankGridSizes * PlankThickCodes * PlankBaseSpan - 1;
         public static PlankShape PlankDecode(double health)
         {
-            if (double.IsNaN(health) || double.IsInfinity(health) || health < 0 || health > PlankTopCode) return default;
+            if (double.IsNaN(health) || double.IsInfinity(health) || health < PlankFineBottom || health > PlankTopCode) return default;
             int c = (int)Math.Round(health);
+            if (c < 0)
+            {
+                int f = -c - PlankFineStart; if (f < 0) return default;
+                int fineLook = f % PlankLooks; f /= PlankLooks; bool fineEnd = f % 2 == 1; f /= 2;
+                int kind = f % PlankWidthKinds; f /= PlankWidthKinds;
+                return new PlankShape { look = fineLook, end = fineEnd, thick = f % PlankThickCodes, length = PlankLengthCodes + f / PlankThickCodes, grid = kind >= PlankWidthCodes ? kind - PlankWidthCodes + 1 : 0,
+                    width = kind >= PlankWidthCodes ? 0 : kind <= PlankMaxWidthSteps ? kind : kind - PlankWidthCodes };
+            }
             if (c >= PlankGridStart)
             {
                 c -= PlankGridStart; int b = c % PlankBaseSpan, pair = c / PlankBaseSpan;
@@ -355,12 +417,14 @@ namespace TentandPlank
             return new PlankShape { look = look, length = length, width = grid > 0 ? 0 : width <= PlankMaxWidthSteps ? width : width - PlankWidthCodes, grid = grid, end = c % 2 == 1, thick = thickAbove > 0 ? thickAbove : top % PlankGridCodes };
         }
         private static int Clamp(int x, int lo, int hi) => x < lo ? lo : x > hi ? hi : x;
-        public static float PlankLength(int code) => code <= 0 || code >= PlankLengthCodes ? PlankLength0 : (float)Math.Round(PlankMinLength + (code - 1) * PlankLengthStep, 1);
+        public static float PlankLength(int code) { int f = PlankFives(code); return f <= 0 ? PlankLength0 : (float)Math.Round(f * (double)PlankFineStep, 2); }
         public static int PlankLengthStepped(int code, int step)
         {
             if (step == 0) return code;
-            if (code <= 0 || code >= PlankLengthCodes) { double to = step > 0 ? Math.Ceiling(PlankLength0 * 10 + 1e-6) / 10 : Math.Floor(PlankLength0 * 10 - 1e-6) / 10; return (int)Math.Round((to - PlankMinLength) / PlankLengthStep) + 1; }
-            return Clamp(code + step, 1, PlankLengthCodes - 1);
+            int f = PlankFives(code);
+            if (f <= 0) f = step > 0 ? (int)Math.Floor(PlankLength0 / PlankFineStep + 1e-6) + step : (int)Math.Ceiling(PlankLength0 / PlankFineStep - 1e-6) + step;
+            else f += step;
+            return PlankCodeOfFives(f);
         }
         public static float PlankWidth(int steps) => PlankWidth0 * (1 + PlankWidthStep * Clamp(steps, PlankMinWidthSteps, PlankMaxWidthSteps));
         public static float PlankGrid(int size) => PlankGridStep * Clamp(size, 1, PlankGridSizes);
@@ -661,6 +725,9 @@ namespace TentandPlank
             if (!pole) lines.Add((thick, "thickness"));
             return lines;
         }
+        public static List<(string key, string what)> BendHintLines(bool started, string t = "T", string r = "R", string q = "Q", string e = "E") => started
+            ? new List<(string, string)> { (t, "end of bend"), ("wheel", "sharp bend"), (r, "cancel") }
+            : new List<(string, string)> { ("wheel", "bend"), (q + " + wheel", "sideways"), (e + " + wheel", "twist"), (t, "done"), (r, "cancel") };
         public static List<string> PointedControlLines(string game, List<(string key, string what)> sizes, out int sizeLines)
         {
             var parts = (game ?? "").Split('\n'); var lines = sizes.Select(s => s.what).ToList(); sizeLines = lines.Count;
@@ -802,6 +869,7 @@ namespace TentandPlank
         internal static class WoodCuts
         {
             internal static bool Recorded(int id) => WoodCutsShared.Recorded(id);
+            internal static bool PoleCurve(ShipItem pole, float length, List<Vector3> into) => WoodCutsShared.PoleCurve(pole, length, into);
         }
         internal static class WoodPallets
         {
@@ -825,6 +893,7 @@ namespace TentandPlank
             UpForceMult = Ref<GPButtonBoatPushCol, float>("upForceMult"), VerticalOffset = Ref<GPButtonBoatPushCol, float>("verticalOffset"), BaseMass = Ref<GPButtonBoatPushCol, float>("baseMass");
         internal static readonly AccessTools.FieldRef<DockPushCol, float> DockPushMult = Ref<DockPushCol, float>("pushForceMult");
         internal static readonly AccessTools.FieldRef<ShipItem, bool> InRangeOfWall = Ref<ShipItem, bool>("inRangeOfWall");
+        internal static readonly AccessTools.FieldRef<GoPointerButton, bool> OverrideOutline = Ref<GoPointerButton, bool>("overrideEnableOutline");
         internal static readonly AccessTools.FieldRef<ShipItem, Vector3> AttachPos = Ref<ShipItem, Vector3>("attachPos");
         internal static readonly AccessTools.FieldRef<ShipItem, Quaternion> AttachRot = Ref<ShipItem, Quaternion>("attachRot");
         internal static readonly AccessTools.FieldRef<ShipItem, Collider> BoatCollider = Ref<ShipItem, Collider>("currentBoatCollider");
@@ -856,6 +925,7 @@ namespace TentandPlank
         internal static readonly AccessTools.FieldRef<LookUI, TextMesh> ControlsText = Ref<LookUI, TextMesh>("controlsText"), HintText = Ref<LookUI, TextMesh>("hintText"),
             TextLicon = Ref<LookUI, TextMesh>("textLicon"), TextRIcon = Ref<LookUI, TextMesh>("textRIcon");
         internal static readonly AccessTools.FieldRef<LookUI, Renderer> MouseRIcon = Ref<LookUI, Renderer>("mouseRIcon");
+        internal static readonly AccessTools.FieldRef<NotificationUi, TextMesh> NoticeText = Ref<NotificationUi, TextMesh>("text");
         internal static readonly Action<LookUI> HideIcons = Call<Action<LookUI>>(typeof(LookUI), "HideIcons"), ShowLicon = Call<Action<LookUI>>(typeof(LookUI), "ShowLicon"),
             ShowRicon = Call<Action<LookUI>>(typeof(LookUI), "ShowRicon");
         internal static readonly AccessTools.FieldRef<HangableItem, Collider> CurrentHook = Ref<HangableItem, Collider>("currentHook");
@@ -936,8 +1006,8 @@ namespace TentandPlank
         internal static string SizeText(ShipItem plank)
         {
             bool cut = WoodShape.IsCut(plank);
-            return Length(plank).ToString(Shape(plank).length == 0 || cut ? "F2" : "F1", CultureInfo.InvariantCulture) + " m x " + Width(plank).ToString("F2", CultureInfo.InvariantCulture) + " m"
-                + (Shape(plank).thick > 0 ? " x " + Thick(plank).ToString("F2", CultureInfo.InvariantCulture) + " m" : "") + (cut ? ", cut" : "");
+            return Length(plank).ToString("F2", CultureInfo.InvariantCulture) + " m x " + Width(plank).ToString("F2", CultureInfo.InvariantCulture) + " m"
+                + (Shape(plank).thick > 0 ? " x " + Thick(plank).ToString("F2", CultureInfo.InvariantCulture) + " m" : "") + (cut ? ", cut" : "") + (WoodShape.IsBent(plank) ? ", bent" : "");
         }
         internal static float Mass(ShipItem plank, float plankLb)
         {
@@ -1058,6 +1128,7 @@ namespace TentandPlank
         internal static void SwitchMode(ShipItem plank)
         {
             if (WoodShape.IsCut(plank)) { Notice.Show(Rules.CutModeFixed); return; }
+            if (WoodShape.IsBent(plank)) { Notice.Show(Rules.BendStraightFirst); return; }
             if (PoleCarry.Carries(plank)) { Notice.Show(PoleCarry.PlankFixed); return; }
             var s = Shape(plank); s.end = !s.end; SetShape(plank, s);
             WoodPoles.ResetLean(plank); DeftHands.Hold(plank);
@@ -1696,7 +1767,7 @@ namespace TentandPlank
     {
         internal static void Postfix(GoPointerButton __instance, GoPointer activatingPointer)
         {
-            if (__instance is ShipItem item && activatingPointer && !activatingPointer.GetHeldItem()) PlankLooks.Step(item);
+            if (__instance is ShipItem item && activatingPointer && !activatingPointer.GetHeldItem() && !WoodBends.Active && !WoodBends.FitTakeBack(item)) PlankLooks.Step(item);
         }
     }
     [HarmonyPatch(typeof(ShipItem), "UpdateLookText")] internal static class PlankLookTextPatch
@@ -1770,7 +1841,7 @@ namespace TentandPlank
         internal static string SizeText(ShipItem pole)
         {
             bool cut = WoodShape.IsCut(pole);
-            return (cut ? Length(pole).ToString("F2", CultureInfo.InvariantCulture) + " m" : Format(Length(pole))) + (DiameterSteps(pole) > 0 ? " x " + (Diameter(pole) * 100).ToString("F1", CultureInfo.InvariantCulture) + " cm" : "") + (cut ? ", cut" : "");
+            return (cut ? Length(pole).ToString("F2", CultureInfo.InvariantCulture) + " m" : Format(Length(pole))) + (DiameterSteps(pole) > 0 ? " x " + (Diameter(pole) * 100).ToString("F1", CultureInfo.InvariantCulture) + " cm" : "") + (cut ? ", cut" : "") + (WoodShape.IsBent(pole) ? ", bent" : "");
         }
         internal static float Mass(ShipItem pole, float lbPerMetre)
         {
@@ -1898,7 +1969,7 @@ namespace TentandPlank
             float length = Rules.PoleLength(metres); steps = Mathf.Clamp(steps, 0, Rules.PoleMaxDiameterSteps);
             bool cut = WoodCuts.Count > 0 && WoodCuts.IsCut(pole);
             if (!cut) pole.health = Rules.PoleCode(length, steps);
-            FitShape(pole, ShowLook(pole, length, steps), cut, true);
+            FitShape(pole, ShowLook(pole, length, steps), cut || WoodCuts.Count > 0 && WoodCuts.IsBent(pole), true);
         }
         internal static void ApplyLength(ShipItem pole) => SetShape(pole, Length(pole), DiameterSteps(pole));
         internal static Mesh ShowLook(ShipItem pole, float length, int steps)
@@ -1997,6 +2068,38 @@ namespace TentandPlank
             pole.heldRotationOffset = 0;
             var look = pole.transform.Find(HeldLookName); if (look) HeldPose(look, RodLength(pole));
         }
+        private static ShipItem hungRod; private static Vector3 hungAngle;
+        internal static void ReadAngle(ShipItem rod)
+        {
+            hungRod = null;
+            var copy = IsRod(rod) && rod.sold && rod.held ? rod.itemRigidbodyC : null;
+            if (!copy || !copy.attached || PoleCarry.Stored(rod) || !DeftHands.HasReset(rod)) return;
+            var rest = RestNormal(rod); if (!rest.HasValue) return;
+            var turn = copy.transform.rotation; var normal = turn * rest.Value;
+            var right = turn * Quaternion.Inverse(rod.transform.rotation) * rod.held.transform.right;
+            if (!TipFrame(normal, right, out var frame)) return;
+            var line = Quaternion.Inverse(frame) * (turn * Vector3.back); float away = Mathf.Sqrt(line.y * line.y + line.z * line.z);
+            float l = Mathf.Atan2(line.x, away) * Mathf.Rad2Deg, t = away < 1e-4f ? 0 : Mathf.Atan2(line.z, line.y) * Mathf.Rad2Deg;
+            var straight = Quaternion.Inverse(SurfaceFrame(-normal, right)) * frame; var tipped = Quaternion.Inverse(frame) * turn;
+            Vector3 Reading(float tilt, float side)
+            {
+                var about = straight * Quaternion.AngleAxis(side, Vector3.forward) * Quaternion.Euler(-tilt, 0, 0) * tipped;
+                return new Vector3(tilt, side, Vector3.SignedAngle(Vector3.up, about * Vector3.up, Vector3.forward));
+            }
+            var one = Reading(t, l); var other = Reading(Mathf.DeltaAngle(180, t), Mathf.DeltaAngle(l, 180));
+            float Size(Vector3 a) => Mathf.Abs(a.x) + Mathf.Abs(a.y) + Mathf.Abs(a.z);
+            hungAngle = Size(one) <= Size(other) ? one : other; hungRod = rod;
+            for (int k = 0; k < 3; k++) if (Mathf.Abs(hungAngle[k]) < .05f) hungAngle[k] = 0;
+        }
+        internal static void SetAngle(ShipItem rod)
+        {
+            if (!rod || rod != hungRod) return;
+            hungRod = null; Own(rod);
+            rod.heldRotationOffset = hungAngle.x; lean = hungAngle.y; spin = hungAngle.z;
+            var look = rod.transform.Find(HeldLookName); if (look) HeldPose(look, RodLength(rod), lean, spin);
+        }
+        internal static void DeftReset(PickupableItem item)
+        { if (item is ShipItem rod && IsRod(rod) && PoleBrace.Braced != rod && PoleBrace.Punting != rod) ResetLean(rod); }
         private static void Own(ShipItem pole) { if (pole != leanPole) { leanPole = pole; lean = 0; spin = 0; changed = default; } }
         internal static bool Scroll(PickupableItem item, float input)
         {
@@ -2059,24 +2162,28 @@ namespace TentandPlank
         internal static Quaternion Tipped(Vector3 normal, Quaternion straight, float tilt, float lean, float spin, Vector3 right)
         {
             if (Mathf.Abs(spin) >= .01f) straight *= Quaternion.AngleAxis(spin, Vector3.forward);
-            if (Mathf.Abs(tilt) < .01f && Mathf.Abs(lean) < .01f) return straight;
-            Vector3 side;
+            if (Mathf.Abs(tilt) < .01f && Mathf.Abs(lean) < .01f || !TipFrame(normal, right, out var frame)) return straight;
+            return frame * Quaternion.Euler(tilt, 0, 0) * Quaternion.AngleAxis(-lean, Vector3.forward) * Quaternion.Inverse(frame) * straight;
+        }
+        private static bool TipFrame(Vector3 normal, Vector3 right, out Quaternion frame)
+        {
+            Vector3 side; frame = Quaternion.identity;
             if (Mathf.Abs(normal.y) > .8f) side = Vector3.ProjectOnPlane(right, normal);
             else { side = Vector3.Cross(Vector3.up, normal); if (Vector3.Dot(side, right) < 0) side = -side; }
-            if (side.sqrMagnitude < 1e-6f) return straight;
-            var frame = Quaternion.LookRotation(Vector3.Cross(side.normalized, normal), normal);
-            return frame * Quaternion.Euler(tilt, 0, 0) * Quaternion.AngleAxis(-lean, Vector3.forward) * Quaternion.Inverse(frame) * straight;
+            if (side.sqrMagnitude < 1e-6f) return false;
+            frame = Quaternion.LookRotation(Vector3.Cross(side.normalized, normal), normal); return true;
         }
         internal static float RestLift(ShipItem rod, Quaternion turn, Vector3 normal) { var s = WoodShape.Of(rod); return s != null ? s.Lift(turn, normal) : 0; }
         internal static void LeanOnWall(ShipItem held)
         {
             float l = SeenLean(held), t = Tilt(held), s = Spin(held);
-            if (Mathf.Abs(l) < .01f && Mathf.Abs(t) < .01f && Mathf.Abs(s) < .01f || !IsRod(held) || !held.held || !held.itemRigidbodyC || AimedPole && aimedBy == held && aimedFrame == Time.frameCount) return;
+            if (!IsRod(held) || !held.held || !held.itemRigidbodyC || AimedPole && aimedBy == held && aimedFrame == Time.frameCount) return;
+            if (Mathf.Abs(l) < .01f && Mathf.Abs(t) < .01f && Mathf.Abs(s) < .01f && !(WoodFields.InRangeOfWall(held) && DeftHands.Turned(held))) return;
             var copy = held.itemRigidbodyC.transform;
             var toCopy = copy.rotation * Quaternion.Inverse(held.transform.rotation);
             if (Mathf.Abs(t) >= .01f && !Untilted(held, copy, toCopy)) return;
             if (!WoodFields.InRangeOfWall(held)) return;
-            var straight = WoodFields.AttachRot(held); var normal = straight * Vector3.back;
+            var straight = WoodFields.AttachRot(held); var normal = straight * (DeftHands.SurfaceTurn(held, out var deft) ? Quaternion.Inverse(deft) * Vector3.back : Vector3.back);
             WoodFields.AttachRot(held) = Tipped(normal, straight, t, l, s, toCopy * held.held.transform.right);
             WoodFields.AttachPos(held) += normal * RestLift(held, WoodFields.AttachRot(held), normal);
             SeeRest(held, normal);
@@ -2104,10 +2211,13 @@ namespace TentandPlank
         internal static bool DeftTurn(ShipItem held, Vector3 into, Vector3 right, ref Quaternion rot)
         {
             if (!DeftHands.SurfaceTurn(held, out var turn)) return false;
-            Quaternion frame;
-            if (Mathf.Abs(into.y) <= DeftWallUp) frame = Quaternion.LookRotation(into, Vector3.up);
-            else { var side = Vector3.ProjectOnPlane(right, into); frame = side.sqrMagnitude >= 1e-6f ? Quaternion.LookRotation(into, Vector3.Cross(into, side.normalized)) : Quaternion.FromToRotation(Vector3.forward, into); }
-            rot = frame * turn; return true;
+            rot = SurfaceFrame(into, right) * turn; return true;
+        }
+        private static Quaternion SurfaceFrame(Vector3 into, Vector3 right)
+        {
+            if (Mathf.Abs(into.y) <= DeftWallUp) return Quaternion.LookRotation(into, Vector3.up);
+            var side = Vector3.ProjectOnPlane(right, into);
+            return side.sqrMagnitude >= 1e-6f ? Quaternion.LookRotation(into, Vector3.Cross(into, side.normalized)) : Quaternion.FromToRotation(Vector3.forward, into);
         }
 
         internal const float TapSeconds = .4f;
@@ -2317,7 +2427,7 @@ namespace TentandPlank
             sinTight = (float)Math.Sin(Rules.SnapTurn * Math.PI / 180), sinLoose = (float)Math.Sin(Rules.SnapTurn * Rules.SnapLetGo * Math.PI / 180), tanLoose = (float)Math.Tan(Rules.SnapTurn * Rules.SnapLetGo * Math.PI / 180);
         private struct SnapPiece
         {
-            internal Rules.RestBox box; internal int k; internal bool round;
+            internal Rules.RestBox box; internal int k, end; internal bool round;
             internal SnapPiece(Vector3 at, Quaternion turn, Vector3 centre, Vector3 size, int axis, bool round)
             { box = Rules.RestBox.Of(at + turn * centre, turn, size * .5f); k = axis; this.round = round; }
             internal SnapPiece(Vector3 centre, Vector3 x, Vector3 y, Vector3 z, Vector3 size) { box = new Rules.RestBox { c = centre, x = x, y = y, z = z, h = size * .5f }; k = 2; round = false; }
@@ -2332,7 +2442,7 @@ namespace TentandPlank
         {
             if (!(TestSnapKey?.Invoke() ?? RodKeys.SnapHeld()) || !held.held || !WoodFields.InRangeOfWall(held) || !IsRod(held) || PoleBrace.Braced == held || PoleBrace.Punting == held) { Unsnap(); return; }
             var targeter = held.held.GetTargeter(); var hs = WoodShape.Of(held); var hb = hs != null ? hs.snap : default;
-            if (!targeter || !WoodFields.TargeterActive(targeter) || !hb.found) { Unsnap(); return; }
+            if (!targeter || !WoodFields.TargeterActive(targeter) || !hb.found || hs.bent) { Unsnap(); return; }
             if (!ReferenceEquals(keptBy, held) || keptFrame < Time.frameCount - 1) Unsnap();
             var turn = WoodFields.ActiveRot(targeter); var at = WoodFields.ActivePos(targeter);
             var n = (restSeenBy == held && restSeenFrame == Time.frameCount ? turn * (Quaternion.Inverse(WoodFields.AttachRot(held)) * restSeenNormal) : turn * Vector3.back).normalized;
@@ -2343,7 +2453,7 @@ namespace TentandPlank
             bool heldCut = !pole && hs.cut;
             int hCount = HeldPieces(held, hs, hb, turn, at, n, foot, pole, kept, heldCut, out bool anyStanding);
             SnapPiece onto = default; bool onFace = false;
-            if (face)
+            if (face && !WoodShape.IsBent(face))
             {
                 var fb = WoodShape.SnapBox(face);
                 if (fb.found) { var ft = face.transform; onto = new SnapPiece(ft.position, ft.rotation, fb.center, fb.size, 2, IsPole(face)); onFace = true; }
@@ -2355,15 +2465,16 @@ namespace TentandPlank
                 if (!t || t == held || !t.sold || !SnapTarget(t) || PoleCarry.Riding(t)) continue;
                 var tt = t.transform; float far = own + Span(t, pole); if ((tt.position - at).sqrMagnitude > far * far) continue;
                 var tsh = WoodShape.Of(t); var tb = tsh.snap; if (!tb.found) continue;
-                WoodCuts.Strip[] ts = null; Rules.CutRun[] tr = null; bool cut = !pole && tsh.cut;
-                int tStraight = cut ? WoodCuts.Strips(t, out ts, out tr) : 1, tCount = cut ? tStraight + tr.Length : 1;
+                WoodCuts.Strip[] ts = null; Rules.CutRun[] tr = null; bool bent = tsh.bent, cut = !pole && tsh.cut && !bent, pieced = cut || bent;
+                int tStraight = bent ? WoodCuts.BentEnds(t, out ts) : cut ? WoodCuts.Strips(t, out ts, out tr) : 1, tCount = cut ? tStraight + tr.Length : tStraight;
                 float tThick = cut ? tb.size.y : 0, tMid = cut ? tb.center.y : 0;
                 bool end = pole || WoodPlanks.EndMode(t), line = t == aimed;
                 for (int ti = 0; ti < tCount; ti++)
                 {
                     bool curve = cut && ti >= tStraight;
-                    var tp = curve ? default : cut ? new SnapPiece(tt.position, tt.rotation * ts[ti].turn, ts[ti].box.center, ts[ti].box.size, 2, false) : new SnapPiece(tt.position, tt.rotation, tb.center, tb.size, end ? 2 : 0, pole);
-                    if (cut && !curve && line && !OnPiece(tp, foot, n)) continue;
+                    var tp = curve ? default : pieced ? new SnapPiece(tt.position, tt.rotation * ts[ti].turn, ts[ti].box.center, ts[ti].box.size, 2, pole) : new SnapPiece(tt.position, tt.rotation, tb.center, tb.size, end ? 2 : 0, pole);
+                    if (bent) tp.end = ts[ti].end;
+                    if (pieced && !curve && line && !OnPiece(tp, foot, n)) continue;
                     for (int hi = 0; hi < hCount; hi++)
                     {
                         var hp = heldPoses[hi]; var fn = n;
@@ -2374,12 +2485,12 @@ namespace TentandPlank
                             if (line) { float fx = Vector3.Dot(n, tp.box.x); if (Mathf.Abs(fx) >= Rules.SnapCurveFace) fn = fx > 0 ? tp.box.x : -tp.box.x; if (!OnPiece(tp, foot, fn)) continue; }
                         }
                         bool mine = t == keptTarget && ti == keptPiece && hi == keptHeld;
-                        int kind = Kind(hs, hp, at, foot, n, fn, tp, line, cut, end, pole, mine, out var pose, out int hold, out int side);
+                        int kind = Kind(hs, hp, at, foot, n, fn, tp, line, pieced, end, pole, mine, out var pose, out int hold, out int side);
                         if (kind == Rules.SnapNone) continue;
                         if (hp.strip) pose.rotation *= hp.back;
                         if (!line && onFace && !StaysOn(onto, n, pose, hb, pole)) continue;
                         float score = Rules.SnapScore(kind, mine && kind == keptKind, Vector3.ProjectOnPlane(pose.position - at, n).sqrMagnitude);
-                        if (score >= best.score || (cut || heldCut) && !Clear(held, pose, t)) continue;
+                        if (score >= best.score || (pieced || heldCut) && !Clear(held, pose, t)) continue;
                         best = new SnapBest { to = t, kind = kind, hold = hold, side = side, pose = pose, piece = ti, heldPiece = hi, score = score };
                     }
                 }
@@ -2568,6 +2679,7 @@ namespace TentandPlank
                 var g = new SnapPiece(Vector3.zero, r, hb.center, hb.size, 2, pole); var d = foot + n * Lift(hs, hp, r, n) + r * hb.center - tp.box.c;
                 var side = Vector3.Cross(a, n); float s = Vector3.Dot(d, a), ga = g.Support(a), ts = tp.Support(side), gs = g.Support(side), o = 0;
                 if (!Rules.FlushOn(s, ta, ga, near, out var fs)) return Rules.SnapNone;
+                if (tp.end != 0) fs = Rules.BendLevel(tp.end, ta, ga);
                 if (!pole && Mathf.Abs(ts - gs) > 1e-4f)
                 {
                     edgeSide = Rules.EdgeSide(Vector3.Dot(at + turn * hb.center - tp.box.c, side), keep && keptKind == Rules.SnapFrameBeside ? keptSide : 0);
@@ -2585,8 +2697,9 @@ namespace TentandPlank
             var across = Vector3.Cross(n, a);
             float s2 = Vector3.Dot(d2, a), c2 = Vector3.Dot(d2, across), tc = tp.Support(across), ga2 = gq.Support(a), gc = gq.Support(across);
             if (!Rules.FlushOn(s2, ta, ga2, near, out var fa) || !Rules.FlushOn(c2, tc, gc, near, out var fc)) return Rules.SnapNone;
-            pose = new Pose(tp.box.c + n * (tp.Support(n) + gq.Support(n)) + a * fa + across * fc - q * hb.center, q);
             hold = Rules.HoldOf(spin, roll);
+            if (tp.end != 0 && hold == Rules.HoldParallel) fa = Rules.BendLevel(tp.end, ta, ga2);
+            pose = new Pose(tp.box.c + n * (tp.Support(n) + gq.Support(n)) + a * fa + across * fc - q * hb.center, q);
             return Rules.SnapFrameFace;
         }
         internal static void DrawNow(ShipItem held)
@@ -2643,7 +2756,7 @@ namespace TentandPlank
                 eHeld = true; eDownFrame = Time.frameCount; eBraced = PoleBrace.Braced == held; eRepeated = false; eRepeatAt = now + TapSeconds;
                 if (eBraced) step = -1;
             }
-            else if (eHeld && e && now >= eRepeatAt && (eBraced || spinFrame < eDownFrame)) { step = -1; eRepeated = true; eRepeatAt = now + .08f; }
+            else if (eHeld && e && now >= eRepeatAt && (eBraced || spinFrame < eDownFrame)) { step = -1; eRepeated = true; eRepeatAt = now + (pole ? RepeatSeconds : FineRepeatSeconds); }
             if (eHeld && !e) { if (!eBraced && !eRepeated && spinFrame < eDownFrame) step = -1; eHeld = false; }
             bool q, qDown;
             if (TestQKey != null) { q = TestQKey(); qDown = q && !testQWas; testQWas = q; }
@@ -2653,7 +2766,7 @@ namespace TentandPlank
                 qHeld = true; qDownFrame = Time.frameCount; qBraced = PoleBrace.Braced == held; qRepeated = false; qRepeatAt = now + TapSeconds;
                 if (qBraced) step = 1;
             }
-            else if (qHeld && q && now >= qRepeatAt && (qBraced || leanFrame < qDownFrame)) { step = 1; qRepeated = true; qRepeatAt = now + .08f; }
+            else if (qHeld && q && now >= qRepeatAt && (qBraced || leanFrame < qDownFrame)) { step = 1; qRepeated = true; qRepeatAt = now + (pole ? RepeatSeconds : FineRepeatSeconds); }
             if (qHeld && !q) { if (!qBraced && !qRepeated && leanFrame < qDownFrame) step = 1; qHeld = false; }
             if (Resizable(held, step, pole ? PoleCarry.LengthFixed : PoleCarry.PlankFixed)) StepLength(held, step);
         }
@@ -2665,12 +2778,13 @@ namespace TentandPlank
         }
         private static void StepLength(ShipItem rod, int step)
         {
+            WoodCuts.Unfit(rod); WoodBends.Forget(rod);
             if (WoodPlanks.IsPlank(rod))
             {
                 var s = WoodPlanks.Shape(rod); int to = Rules.PlankLengthStepped(s.length, step);
                 if (to != s.length) { s.length = to; WoodPlanks.SetShape(rod, s); }
                 float metres = Rules.PlankLength(to);
-                if (metres >= Rules.PlankMaxLength || metres <= Rules.PlankMinLength) Notice.Show("Wood plank " + Format(metres) + (metres >= Rules.PlankMaxLength ? " (longest)" : " (shortest)"));
+                if (metres >= Rules.PlankMaxLength || metres <= Rules.PlankShortest) Notice.Show("Wood plank " + metres.ToString("F2", CultureInfo.InvariantCulture) + " m" + (metres >= Rules.PlankMaxLength ? " (longest)" : " (shortest)"));
                 return;
             }
             float before = Length(rod), after = Rules.PoleLength(before + step * Rules.PoleStep);
@@ -2684,17 +2798,17 @@ namespace TentandPlank
         internal static ShipItem Pointed(GoPointer pointer)
         {
             var item = pointer ? pointer.GetPointedAtItem() : null;
-            if (!item || item == pointer.GetHeldItem() || !IsRod(item) || !item.sold || item.nailed || item.held) return null;
+            if (!item || item == pointer.GetHeldItem() || pointer.GetHeldItem() is ShipItemHammer || !IsRod(item) || !item.sold || item.nailed || item.held) return null;
             var copy = item.itemRigidbodyC;
             return copy && copy.attached && !copy.GetCurrentInventorySlot() && !copy.GetCurrentBox() && !copy.inStove ? item : null;
         }
         private static bool PointedKeys(GoPointer pointer)
         {
-            var rod = GameState.playing && !GameState.inCursorMenu ? Pointed(pointer) : null;
+            var rod = GameState.playing && !GameState.inCursorMenu && !WoodBends.Active ? Pointed(pointer) : null;
             if (!rod) return false;
             bool pole = IsPole(rod);
             int length = TestLengthKey != null ? (TestLengthKey(LongerKey) ? 1 : TestLengthKey(ShorterKey) ? -1 : 0)
-                : PairStep(RodKeys.LongerKey(pole), RodKeys.ShorterKey(pole), ref lengthRepeating, ref lengthRepeatAt);
+                : PairStep(RodKeys.LongerKey(pole), RodKeys.ShorterKey(pole), ref lengthRepeating, ref lengthRepeatAt, pole ? RepeatSeconds : FineRepeatSeconds);
             int width = WidthStep(pole), thick = pole ? 0 : ThickStep();
             if ((length != 0 || width != 0 || thick != 0) && CutFixed(rod)) return true;
             if (length != 0) ResizeAttached(rod, () => StepLength(rod, length), pole ? PoleCarry.LengthFixed : PoleCarry.PlankFixed);
@@ -2737,6 +2851,7 @@ namespace TentandPlank
             if (!rod.itemRigidbodyC.attached) return;
             var turn = WoodFields.AttachRot(rod);
             restNormals[rod] = Quaternion.Inverse(turn) * (rod == restSeenBy && restSeenFrame == Time.frameCount ? restSeenNormal : turn * Vector3.back);
+            WoodBends.Placed(rod);
         }
         private static Vector3? RestNormal(ShipItem rod)
         {
@@ -2784,17 +2899,18 @@ namespace TentandPlank
         private static int WidthStep(bool pole) =>
             TestWidthKey != null ? (TestWidthKey(WiderKey) ? 1 : TestWidthKey(NarrowerKey) ? -1 : 0)
             : PairStep(pole ? RodKeys.Key.PoleThicker : RodKeys.Key.PlankWider, pole ? RodKeys.Key.PoleThinner : RodKeys.Key.PlankNarrower, ref widthRepeating, ref widthRepeatAt);
-        private static int PairStep(RodKeys.Key up, RodKeys.Key down, ref int held, ref float at)
+        internal const float RepeatSeconds = .08f, FineRepeatSeconds = .04f;
+        private static int PairStep(RodKeys.Key up, RodKeys.Key down, ref int held, ref float at, float every = RepeatSeconds)
         {
             float now = Time.unscaledTime;
-            int step = KeyStep(up, 1, now, ref held, ref at), back = KeyStep(down, -1, now, ref held, ref at);
+            int step = KeyStep(up, 1, now, ref held, ref at, every), back = KeyStep(down, -1, now, ref held, ref at, every);
             return back != 0 ? back : step;
         }
-        private static int KeyStep(RodKeys.Key key, int dir, float now, ref int held, ref float at)
+        private static int KeyStep(RodKeys.Key key, int dir, float now, ref int held, ref float at, float every)
         {
             int step = 0;
             if (RodKeys.Down(key)) { step = dir; held = dir; at = now + TapSeconds; }
-            else if (held == dir && RodKeys.Held(key) && now >= at) { step = dir; at = now + .08f; }
+            else if (held == dir && RodKeys.Held(key) && now >= at) { step = dir; at = now + every; }
             if (held == dir && !RodKeys.Held(key)) held = 0;
             return step;
         }
@@ -2821,6 +2937,354 @@ namespace TentandPlank
             if (to >= Rules.PlankMaxThickSteps || to <= 0) Notice.Show("Wood plank " + WoodPlanks.Thick(plank).ToString("F3", CultureInfo.InvariantCulture) + " m thick" + (to >= Rules.PlankMaxThickSteps ? " (thickest)" : " (thinnest)"));
         }
     }
+    internal static class WoodBends
+    {
+        internal const int Idle = 0, Started = 1, Sharp = 2, Part = 3, Chosen = 4;
+        internal static int Stage { get; private set; }
+        internal static ShipItem Piece { get; private set; }
+        internal static Rules.ShapeBend Work => work;
+        internal static float Live => live;
+        internal static Func<bool> TestT, TestR, TestQ, TestE; internal static float TestWheel;
+        private static Rules.ShapeBend work, before;
+        private static bool inRecord, turned, pole, degreeSign, degreeRead;
+        private static float start, end, live, uStart, uEnd, length, along;
+        private static Rules.ShapeCurve curve; private static Vector3 startAt;
+        private static int version, drawnVersion = -1; private static float drawnA0 = -1, drawnA1 = -1;
+        private static Mesh tint; private static readonly List<Vector3> tintV = new List<Vector3>(); private static readonly List<int> tintT = new List<int>();
+        private static List<(string key, string what)> lines; private static int linesFor = -1; private static KeyCode lineT, lineR, lineQ, lineE;
+
+        internal static bool Active => Stage != Idle;
+        internal static bool Making(ShipItem rod) => Stage != Idle && ReferenceEquals(Piece, rod);
+        internal static bool Bendable(ShipItem rod) => rod && rod.sold && !rod.nailed && (WoodPoles.IsPole(rod) || WoodPlanks.EndMode(rod));
+
+        internal static void Update(GoPointer pointer)
+        {
+            bool t = TestT != null ? TestT() : GameInput.GetKeyDown(InputName.Throw);
+            if (Stage == Idle)
+            {
+                if (!ReferenceEquals(fitPiece, null) && (!fitPiece || fitPiece.held)) Forget();
+                if (t) { Begin(pointer); return; }
+                if (TestShift != null ? TestShift() : RodKeys.SnapHeld()) FitKeys(pointer); else if (!ReferenceEquals(litFor, null) || !ReferenceEquals(lit, null)) Unlight();
+                return;
+            }
+            if (!Holds(pointer)) { Finish(); return; }
+            if (TestR != null ? TestR() : !GameState.inCursorMenu && GameInput.GetKeyDown(InputName.Activate)) { TakeBack(); if (Stage == Idle) return; }
+            else if (t) { Press(); if (Stage == Idle) return; }
+            float wheel = TestWheel != 0 ? TestWheel : GameInput.GetScrollAxis(); TestWheel = 0;
+            if (wheel != 0 && !RodKeys.SnapHeld())
+            {
+                bool q = TestQ != null ? TestQ() : GameInput.GetKey(InputName.RotateH), e = !q && (TestE != null ? TestE() : GameInput.GetKey(InputName.RotateV));
+                Turn(pointer.transform, wheel > 0 ? 1 : -1, q ? 1 : e ? 2 : 0);
+            }
+            if (Stage == Started) Follow(pointer.transform);
+            if (Stage != Idle) Draw(pointer);
+        }
+        private static bool Holds(GoPointer pointer)
+        {
+            var p = Piece;
+            if (!p || p.held || !p.sold || p.nailed || !GameState.playing || BoatCamera.on || !pointer || pointer.GetHeldItem()) return false;
+            var copy = p.itemRigidbodyC; if (!copy || !copy.attached) return false;
+            return (pointer.transform.position - p.transform.TransformPoint(startAt)).sqrMagnitude <= Rules.BendReach * Rules.BendReach;
+        }
+        private static void Begin(GoPointer pointer)
+        {
+            if (!GameState.playing || GameState.inCursorMenu || BoatCamera.on || !pointer || pointer.GetHeldItem() || WoodFields.Hit == null) return;
+            var rod = WoodPoles.Pointed(pointer); if (!Bendable(rod)) return;
+            var hit = WoodFields.Hit(pointer); if (!hit.collider) return;
+            Read(pointer.lookUI);
+            Start(rod, Rules.BendNearest(WoodCuts.CurveOf(rod), WoodPoles.RodLength(rod), rod.transform.InverseTransformPoint(hit.point), Vector3.zero));
+        }
+        internal static bool Start(ShipItem rod, float a)
+        {
+            if (!Bendable(rod)) return false;
+            if (ReferenceEquals(rod, fitPiece)) Forget();
+            bool isPole = WoodPoles.IsPole(rod);
+            if (PoleCarry.ThingsOn(rod)) { Notice.Show(isPole ? Rules.BendFixedPole : Rules.BendFixedPlank); return false; }
+            if (WoodCuts.Unread) { Notice.Show(Rules.CutUnread); return false; }
+            Piece = rod; pole = isPole; Measure();
+            var r = WoodCuts.Of(rod); int k = Rules.BendAt(r, Rules.BendU(curve, along, a));
+            if (k >= 0)
+            {
+                before = work = r.bends[k]; inRecord = true; turned = false; uStart = work.from; uEnd = work.End;
+                start = Rules.BendOwn(curve, along, uStart); end = Rules.BendOwn(curve, along, uEnd); Stage = Chosen; Moved();
+                Notice.Show("Bend: " + Rules.BendText(work, pole, degreeSign));
+                return true;
+            }
+            if (r != null && r.bends.Count >= Rules.BendMost) { Notice.Show(Rules.BendTooMany); Clear(); return false; }
+            start = live = end = Rules.BendSnap(a, length); uStart = uEnd = Rules.BendU(curve, along, start); work = default; inRecord = false; turned = false; Stage = Started; Moved();
+            return true;
+        }
+        internal static void EndAt(float a) { if (Stage != Started) return; live = Rules.BendSnap(a, length); Press(); }
+        internal static void Press()
+        {
+            if (Stage != Started) { Finish(); return; }
+            if (Mathf.Abs(live - start) < 1e-4f) return;
+            end = live; uEnd = Rules.BendU(curve, along, end);
+            work = new Rules.ShapeBend { from = Mathf.Min(uStart, uEnd), length = Mathf.Abs(uEnd - uStart) }; inRecord = false; turned = false; Stage = Part; version++;
+        }
+        internal static void Finish()
+        {
+            if (Stage >= Sharp && turned && Piece)
+                Plugin.Log?.LogInfo((pole ? "Wood pole" : "Wood plank") + " bent: " + Rules.BendText(work, pole, false) + " over " + work.length.ToString("F2", CultureInfo.InvariantCulture)
+                    + " m from " + work.from.ToString("F2", CultureInfo.InvariantCulture) + " m, " + (WoodCuts.Of(Piece)?.bends.Count ?? 0) + " bend(s) on it.");
+            Clear();
+        }
+        private static void Clear()
+        {
+            Stage = Idle; if (!ReferenceEquals(Piece, null)) Piece = null; curve = null; inRecord = false; turned = false; version++;
+        }
+        internal static void TakeBack()
+        {
+            if (Stage == Started) { Clear(); return; }
+            var r = WoodCuts.Of(Piece);
+            if (Stage == Chosen)
+            {
+                if (r == null) r = WoodCuts.Ensure(Piece);
+                if (r != null) Put(r, inRecord ? IndexOf(r, work) : -1, before);
+                Clear(); return;
+            }
+            if (inRecord && r != null) { int at = IndexOf(r, work); if (at >= 0) { r.bends.RemoveAt(at); Reshape(r); } }
+            work = default; inRecord = false; turned = false; live = end = start; uEnd = uStart; Stage = Started; version++;
+        }
+        internal static bool Turn(Transform eye, int dir, int which)
+        {
+            if (Stage == Idle || !Piece) return false;
+            var r = WoodCuts.Ensure(Piece); if (r == null) return false;
+            if (Stage == Started) { Stage = Sharp; work = new Rules.ShapeBend { from = uStart, length = Rules.BendSharpLeast }; inRecord = false; }
+            int at = inRecord ? IndexOf(r, work) : -1;
+            var next = Rules.BendTurned(work, which, dir, Toward(eye, which), pole);
+            if (next.flat == work.flat && next.side == work.side && next.twist == work.twist) return false;
+            Rules.BendRoom(r, at, uStart, Rules.BendU(curve, along, 0), Rules.BendU(curve, along, length), out float lo, out float hi);
+            float need = Rules.BendLeast(pole, r.width, r.thick, next.flat, next.side, next.twist);
+            float a0 = Stage == Chosen ? before.from : uStart, a1 = Stage == Chosen ? before.End : uEnd;
+            if (!Rules.BendPlace(Stage == Sharp, a0, a1, need, lo, hi, out float from, out float span)) { Notice.Show(Rules.BendTooShort); return false; }
+            next.from = from; next.length = span; next.slices = Rules.BendSlices(span, next.flat, next.side, next.twist, r.width, Rules.BendChord, Rules.BendWring);
+            Put(r, at, next); work = next; turned = true;
+            Notice.Show("Bend: " + Rules.BendText(next, pole, degreeSign));
+            return true;
+        }
+        private static Vector2 Toward(Transform eye, int which)
+        {
+            if (which == 2 || !eye) return Vector2.zero;
+            var t = Piece.transform; float own = Rules.BendOwn(curve, along, Stage == Sharp ? uStart : work.from);
+            var turn = t.rotation * (curve != null ? curve.TurnAt(-own) : Quaternion.identity);
+            Vector3 x = turn * Vector3.right, y = turn * Vector3.up, away = (t.TransformPoint(Rules.BendPoint(curve, own)) - eye.position).normalized;
+            if (!pole) return which == 0 ? new Vector2(0, Rules.BendViewSign(Vector3.Dot(y, away), Vector3.Dot(y, eye.up), -Vector3.Dot(y, eye.right)))
+                : new Vector2(Rules.BendViewSign(-Vector3.Dot(x, eye.right), Vector3.Dot(x, away), Vector3.Dot(x, eye.up)), 0);
+            float bx = Vector3.Dot(away, x), by = Vector3.Dot(away, y);
+            if (bx * bx + by * by < .04f) { bx = Vector3.Dot(eye.up, x); by = Vector3.Dot(eye.up, y); }
+            var b = Rules.BendSide(bx, by);
+            if (which == 0) return b;
+            var side = new Vector2(-b.y, b.x); var w = x * side.x + y * side.y;
+            return Rules.BendViewSign(-Vector3.Dot(w, eye.right), Vector3.Dot(w, away), Vector3.Dot(w, eye.up)) > 0 ? side : -side;
+        }
+        private static void Put(Rules.ShapeRecord r, int at, Rules.ShapeBend next)
+        {
+            if (at >= 0) r.bends.RemoveAt(at);
+            inRecord = !Rules.BendStraight(next);
+            if (inRecord) { int k = 0; while (k < r.bends.Count && r.bends[k].from < next.from) k++; r.bends.Insert(k, next); }
+            Reshape(r);
+        }
+        private static int IndexOf(Rules.ShapeRecord r, Rules.ShapeBend b)
+        {
+            for (int k = 0; k < r.bends.Count; k++) if (Mathf.Abs(r.bends[k].from - b.from) < 1e-6f && Mathf.Abs(r.bends[k].length - b.length) < 1e-6f) return k;
+            return -1;
+        }
+        private static void Reshape(Rules.ShapeRecord r) { Reshaped(Piece, pole, r); Measure(); Moved(); }
+        private static void Reshaped(ShipItem rod, bool isPole, Rules.ShapeRecord r)
+        {
+            bool gone = WoodCuts.BendsChanged(rod, r);
+            var area = WaterEntry.CoverEvents.WorldBounds(rod);
+            if (isPole) WoodPoles.ApplyLength(rod); else WoodPlanks.ApplyLook(rod);
+            if (gone) WoodCuts.Gone(rod);
+            PoleCarry.Rebody(rod);
+            area.Encapsulate(WaterEntry.CoverEvents.WorldBounds(rod)); WaterEntry.CoverEvents.RecheckBeneath(rod, area);
+        }
+        private static void Measure()
+        {
+            length = WoodPoles.RodLength(Piece); var r = WoodCuts.Of(Piece); along = r != null ? r.along : 0; curve = WoodCuts.CurveOf(Piece);
+            if (Stage != Idle) start = Rules.BendOwn(curve, along, uStart);
+        }
+        private static void Moved() { startAt = Rules.BendPoint(curve, start); version++; }
+        private static void Follow(Transform eye)
+        {
+            var t = Piece.transform;
+            float a = Rules.BendSnap(Rules.BendNearest(curve, length, t.InverseTransformPoint(eye.position), t.InverseTransformDirection(eye.forward)), length);
+            Rules.BendRoom(WoodCuts.Of(Piece), -1, uStart, Rules.BendU(curve, along, 0), Rules.BendU(curve, along, length), out float lo, out float hi);
+            a = Mathf.Clamp(a, Rules.BendOwn(curve, along, lo), Rules.BendOwn(curve, along, hi));
+            if (a == live) return;
+            live = a;
+            if (Mathf.Abs(a - start) > 1e-4f) Notice.Show("Bend " + Mathf.Abs(a - start).ToString("F2", CultureInfo.InvariantCulture) + " m");
+        }
+        private static void Draw(GoPointer pointer)
+        {
+            var material = PlankCut.TintMaterial(pointer); if (!material || !Piece) return;
+            float a0, a1;
+            if (Stage == Started) { a0 = Mathf.Min(start, live); a1 = Mathf.Max(start, live); }
+            else if (inRecord) { a0 = Rules.BendOwn(curve, along, work.from); a1 = Rules.BendOwn(curve, along, work.End); }
+            else if (Stage == Part) { a0 = Mathf.Min(start, end); a1 = Mathf.Max(start, end); }
+            else a0 = a1 = start;
+            if (version != drawnVersion || a0 != drawnA0 || a1 != drawnA1 || !tint)
+            {
+                tintV.Clear(); tintT.Clear();
+                if (a1 - a0 > 1e-4f) WoodCuts.Band(Piece, a0, a1, Rules.BendTintLift, tintV, tintT);
+                if (Stage != Chosen) WoodCuts.Band(Piece, Mathf.Max(0, start - Rules.BendLine), Mathf.Min(length, start + Rules.BendLine), Rules.BendLineLift, tintV, tintT);
+                if (!tint) tint = new Mesh { name = WoodCuts.TintName };
+                tint.Clear(); tint.SetVertices(tintV); tint.SetTriangles(tintT, 0); tint.RecalculateBounds(); tint.RecalculateNormals();
+                drawnVersion = version; drawnA0 = a0; drawnA1 = a1;
+            }
+            Graphics.DrawMesh(tint, Piece.transform.localToWorldMatrix, material, Piece.gameObject.layer);
+        }
+        internal static Func<bool> TestShift;
+        internal static ShipItem FitPiece => fitPiece;
+        internal static ShipItem FitMaster => fitMaster;
+        internal static ShipItem Lit => lit;
+        internal static int FitFlat => fitF;
+        internal static int FitSide => fitS;
+        internal static int FitTwist => fitT;
+        private static ShipItem fitPiece, fitMaster, fitBy, fitTo, lit, litFor;
+        private static Rules.BendFit fit; private static Rules.ShapeRecord fitBefore; private static int fitF, fitS, fitT; private static float fitCode, fitOwn; private static bool fitPole;
+        internal static void Placed(ShipItem rod)
+        {
+            var to = WoodPoles.SnappedTo;
+            if (WoodPoles.SnappedFrame < Time.frameCount - 1 || !to || to == rod || !WoodShape.IsBent(to)) return;
+            if (!ReferenceEquals(fitBy, rod)) fitBy = rod;
+            if (!ReferenceEquals(fitTo, to)) fitTo = to;
+        }
+        internal static void Forget(ShipItem rod) { if (!ReferenceEquals(rod, null) && ReferenceEquals(rod, fitPiece)) Forget(); }
+        private static void Forget()
+        {
+            fit = null; fitBefore = null;
+            if (!ReferenceEquals(fitPiece, null)) fitPiece = null;
+            if (!ReferenceEquals(fitMaster, null)) fitMaster = null;
+        }
+        private static void Light(ShipItem m)
+        {
+            if (ReferenceEquals(lit, m)) return;
+            if (lit) WoodFields.OverrideOutline(lit) = false;
+            lit = m; if (m) WoodFields.OverrideOutline(m) = true;
+        }
+        private static void Unlight() { Light(null); if (!ReferenceEquals(litFor, null)) litFor = null; }
+        private static void FitKeys(GoPointer pointer)
+        {
+            var rod = GameState.playing && !GameState.inCursorMenu && !BoatCamera.on && pointer && !pointer.GetHeldItem() ? WoodPoles.Pointed(pointer) : null;
+            if (rod && !Bendable(rod)) rod = null;
+            if (!ReferenceEquals(litFor, rod)) { litFor = rod; Light(!rod ? null : ReferenceEquals(rod, fitPiece) && fitMaster ? fitMaster : MasterOf(rod, out _)); }
+            float wheel = TestWheel != 0 ? TestWheel : GameInput.GetScrollAxis(); TestWheel = 0;
+            if (wheel == 0 || !rod) return;
+            bool q = TestQ != null ? TestQ() : GameInput.GetKey(InputName.RotateH), e = !q && (TestE != null ? TestE() : GameInput.GetKey(InputName.RotateV));
+            Fit(rod, wheel > 0 ? 1 : -1, q ? 1 : e ? 2 : 0);
+            if (ReferenceEquals(fitPiece, rod) && fitMaster) Light(fitMaster);
+        }
+        internal static ShipItem MasterOf(ShipItem rod, out Rules.BendFit data)
+        {
+            data = null; bool isPole = WoodPoles.IsPole(rod);
+            if (ReferenceEquals(fitBy, rod) && Follows(rod, fitTo, isPole, out data)) return fitTo;
+            ShipItem best = null; float near = float.MaxValue; var at = rod.transform.position;
+            foreach (var m in isPole ? WoodPoles.Live : WoodPlanks.Live)
+            {
+                if (!m || m == rod) continue;
+                float far = WoodPoles.RodLength(m) + 1, dd = (m.transform.position - at).sqrMagnitude;
+                if (dd > far * far || dd >= near || !Follows(rod, m, isPole, out var d)) continue;
+                best = m; near = dd; data = d;
+            }
+            return best;
+        }
+        private static bool Follows(ShipItem rod, ShipItem m, bool isPole, out Rules.BendFit data)
+        {
+            data = null;
+            if (!m || m == rod || !m.sold || m.held || WoodPoles.IsPole(m) != isPole || !WoodShape.IsBent(m)) return false;
+            var rm = WoodCuts.Of(m); if (rm == null) return false;
+            var c = WoodCuts.CurveOf(m); float lm = WoodPoles.RodLength(m);
+            var mt = m.transform; var rt = rod.transform;
+            float mw = isPole ? WoodPoles.Diameter(m) : WoodPlanks.Width(m), mh = isPole ? mw : WoodPlanks.Thick(m), fw = isPole ? WoodPoles.Diameter(rod) : WoodPlanks.Width(rod), fh = isPole ? fw : WoodPlanks.Thick(rod);
+            if (!Rules.BendFitFind(c, lm, isPole, mw, mh, rm.Cut, mt.InverseTransformPoint(rt.position), Quaternion.Inverse(mt.rotation) * rt.rotation, fw, fh, out float a, out var d, out bool reverse, out float roll)) return false;
+            data = Rules.BendFitPath(rm, c, lm, a, d, reverse, roll);
+            data.length = Rules.BendFitLength(data, isPole, fw, fh);
+            if (data.length >= (isPole ? Rules.PoleMin : Rules.PlankShortest)) return true;
+            data = null; return false;
+        }
+        internal static bool Fit(ShipItem rod, int dir, int which)
+        {
+            if (Stage != Idle || !Bendable(rod)) return false;
+            bool isPole = WoodPoles.IsPole(rod);
+            if (WoodShape.IsCut(rod)) { Notice.Show(Rules.CutSizeFixed); return false; }
+            if (PoleCarry.ThingsOn(rod)) { Notice.Show(isPole ? Rules.BendFixedPole : Rules.BendFixedPlank); return false; }
+            if (WoodCuts.Unread) { Notice.Show(Rules.CutUnread); return false; }
+            if (!ReferenceEquals(fitPiece, rod) || fit == null || !fitMaster)
+            {
+                if (dir < 0) return false;
+                var m = MasterOf(rod, out var data);
+                if (!m) { Notice.Show(isPole ? Rules.BendFitNonePole : Rules.BendFitNonePlank); return false; }
+                var r0 = WoodCuts.Of(rod);
+                fitBefore = r0?.Copy(r0.id); fitCode = rod.health; fitOwn = WoodPoles.RodLength(rod); fitPole = isPole;
+                fit = data; fitF = fitS = fitT = 0; fitPiece = rod; fitMaster = m;
+            }
+            int f0 = fitF, s0 = fitS, t0 = fitT;
+            if (which == 0) fitF = Mathf.Clamp(fitF + dir, 0, Rules.BendFitSteps);
+            if (which != 2) fitS = Mathf.Clamp(fitS + dir, 0, Rules.BendFitSteps);
+            if (which != 1) fitT = Mathf.Clamp(fitT + dir, 0, Rules.BendFitSteps);
+            if (fitF == f0 && fitS == s0 && fitT == t0) { if (dir > 0 && Rules.BendFitDone(fit, fitF, fitS, fitT)) Notice.Show(FitText(true, 0)); return false; }
+            if (fitF == 0 && fitS == 0 && fitT == 0) { Restore(); Notice.Show(Rules.BendFitUndone); return true; }
+            ApplyFit();
+            bool done = Rules.BendFitDone(fit, fitF, fitS, fitT);
+            if (done && !Rules.BendFitDone(fit, f0, s0, t0))
+            {
+                if (UISoundPlayer.instance) UISoundPlayer.instance.PlayUISound(UISounds.buttonClick, 1f, 1f);
+                Plugin.Log?.LogInfo((fitPole ? "Wood pole" : "Wood plank") + " fitted to a bent one: " + FitText(true, 0) + (fit.reverse ? ", the other way along it" : "") + ", " + (WoodCuts.Of(rod)?.bends.Count ?? 0) + " bend(s).");
+            }
+            Notice.Show(FitText(done, which == 1 ? fitS : which == 2 ? fitT : Rules.BendFitMost(fit, fitF, fitS, fitT)));
+            return true;
+        }
+        private static string FitText(bool done, int tenths)
+        {
+            string metres = WoodPoles.RodLength(fitPiece).ToString("F2", CultureInfo.InvariantCulture) + " m";
+            return done ? "Fits: " + metres : "Fit " + (tenths * 100 / Rules.BendFitSteps).ToString(CultureInfo.InvariantCulture) + "%: " + metres;
+        }
+        private static void ApplyFit()
+        {
+            var rod = fitPiece; var r = WoodCuts.Ensure(rod); if (r == null) return;
+            Rules.BendFitShape(fit, fitF, fitS, fitT, fitOwn, r); r.length = r.exact;
+            if (!fitPole) { var s = WoodPlanks.Shape(rod); s.length = Rules.PlankCodeOfFives(Rules.PlankFivesOf(r.exact)); rod.health = Rules.PlankCode(s); }
+            Reshaped(rod, fitPole, r);
+        }
+        private static void Restore()
+        {
+            var rod = fitPiece; var r = rod ? WoodCuts.Of(rod) ?? WoodCuts.Ensure(rod) : null;
+            if (r != null)
+            {
+                rod.health = fitCode; r.bends.Clear(); var b = fitBefore;
+                if (b != null) { r.bends.AddRange(b.bends); r.along = b.along; r.across = b.across; r.exact = b.exact; r.length = b.length; }
+                else { r.along = 0; r.across = Vector2.zero; r.exact = 0; }
+                Reshaped(rod, fitPole, r);
+            }
+            Forget();
+        }
+        internal static bool FitTakeBack(ShipItem item)
+        {
+            if (fit == null || !ReferenceEquals(item, fitPiece) || !(TestShift != null ? TestShift() : RodKeys.SnapHeld())) return false;
+            Restore(); Notice.Show(Rules.BendFitUndone); return true;
+        }
+        private static void Read(LookUI ui)
+        {
+            if (degreeRead) return;
+            var text = NotificationUi.instance && WoodFields.NoticeText != null ? WoodFields.NoticeText(NotificationUi.instance) : ui && WoodFields.ControlsText != null ? WoodFields.ControlsText(ui) : null;
+            if (!text || !text.font) return;
+            degreeRead = true; degreeSign = text.font.HasCharacter('°');
+        }
+        internal static List<(string key, string what)> Lines()
+        {
+            int group = Stage == Started ? 1 : 2;
+            KeyCode t = GameInput.GetKeyCode(InputName.Throw, false, false), r = GameInput.GetKeyCode(InputName.Activate, false, false),
+                q = GameInput.GetKeyCode(InputName.RotateH, false, false), e = GameInput.GetKeyCode(InputName.RotateV, false, false);
+            if (lines == null || group != linesFor || t != lineT || r != lineR || q != lineQ || e != lineE)
+            {
+                linesFor = group; lineT = t; lineR = r; lineQ = q; lineE = e;
+                lines = Rules.BendHintLines(group == 1, t.ToString(), r.ToString(), q.ToString(), e.ToString());
+            }
+            return lines;
+        }
+    }
     internal static class RodKeys
     {
         private static BepInEx.Configuration.KeyboardShortcut Get(BepInEx.Configuration.ConfigEntry<BepInEx.Configuration.KeyboardShortcut> entry, KeyCode fallback) =>
@@ -2836,7 +3300,7 @@ namespace TentandPlank
         internal static BepInEx.Configuration.KeyboardShortcut PlankThicker => Get(Settings.PlankThickerKey, KeyCode.I);
         internal static BepInEx.Configuration.KeyboardShortcut PlankThinner => Get(Settings.PlankThinnerKey, KeyCode.K);
         internal static BepInEx.Configuration.KeyboardShortcut PuntKey => Get(Settings.PuntKey, KeyCode.P);
-        internal enum Key { PoleLonger, PoleShorter, PoleThicker, PoleThinner, PlankLonger, PlankShorter, PlankWider, PlankNarrower, PlankThicker, PlankThinner, Punt, Snap, Brace }
+        internal enum Key { PoleLonger, PoleShorter, PoleThicker, PoleThinner, PlankLonger, PlankShorter, PlankWider, PlankNarrower, PlankThicker, PlankThinner, Punt, Snap, GroupSelect, MakeGroup, Brace }
         internal static BepInEx.Configuration.KeyboardShortcut Shortcut(Key key)
         {
             switch (key)
@@ -2853,6 +3317,8 @@ namespace TentandPlank
                 case Key.PlankThinner: return PlankThinner;
                 case Key.Punt: return PuntKey;
                 case Key.Snap: return Get(Settings.SnapKey, KeyCode.LeftShift);
+                case Key.GroupSelect: return Get(Settings.GroupSelectKey, KeyCode.Q);
+                case Key.MakeGroup: return Get(Settings.MakeGroupKey, KeyCode.E);
                 default: return Get(Settings.BraceKey, KeyCode.H);
             }
         }
@@ -2882,13 +3348,21 @@ namespace TentandPlank
         internal static string PuntName() => !Kept() ? MakePunt() : punt ?? (punt = MakePunt());
         internal static string SnapName() => !Kept() ? MakeSnap() : snapName ?? (snapName = MakeSnap());
         internal static int Stamp() { Kept(); return stamp; }
+        internal static string GroupSelectName() => Name(Shortcut(Key.GroupSelect));
+        internal static string MakeGroupName() => Name(Shortcut(Key.MakeGroup));
         internal static string PuntForwardName => "Q";
-        private static KeyCode backKey; private static string back;
+        private static KeyCode backKey, throwKey; private static string back, throwName;
         internal static string PuntBackName()
         {
             var k = GameInput.GetKeyCode(InputName.Activate, false, false);
             if (back == null || k != backKey) { backKey = k; back = k.ToString(); }
             return back;
+        }
+        internal static string ThrowName()
+        {
+            var k = GameInput.GetKeyCode(InputName.Throw, false, false);
+            if (throwName == null || k != throwKey) { throwKey = k; throwName = k.ToString(); }
+            return throwName;
         }
         private static string MakeLength(bool pole) => Name(Longer(pole)) + "/" + Name(Shorter(pole));
         private static string MakeWidth(bool pole) => pole ? Name(PoleThicker) + "/" + Name(PoleThinner) : Name(PlankWider) + "/" + Name(PlankNarrower);
@@ -2902,7 +3376,7 @@ namespace TentandPlank
         private static bool Kept()
         {
             if (hookedTo != null && hookedTo == Settings.PoleLongerKey) return true;
-            var entries = new[] { Settings.BraceKey, Settings.PuntKey, Settings.SnapKey, Settings.PoleLongerKey, Settings.PoleShorterKey, Settings.PoleThickerKey, Settings.PoleThinnerKey,
+            var entries = new[] { Settings.BraceKey, Settings.PuntKey, Settings.SnapKey, Settings.GroupSelectKey, Settings.MakeGroupKey, Settings.PoleLongerKey, Settings.PoleShorterKey, Settings.PoleThickerKey, Settings.PoleThinnerKey,
                 Settings.PlankLongerKey, Settings.PlankShorterKey, Settings.PlankWiderKey, Settings.PlankNarrowerKey, Settings.PlankThickerKey, Settings.PlankThinnerKey };
             if (entries.Any(e => e == null)) return false;
             foreach (var e in entries) e.SettingChanged += (s, a) => Forget();
@@ -3030,11 +3504,31 @@ namespace TentandPlank
             try { return DeftHandsApiCalls.SurfaceTurn(item, out turn); }
             catch (Exception e) { turnRead = false; Plugin.Log?.LogWarning("Deft Hands' turn of a ghost on a surface could not be read: " + e.Message); return false; }
         }
+        internal static bool Turned(ShipItem item)
+        {
+            if (!Installed || !turnRead) return false;
+            try { return DeftHandsApiCalls.Turned(item); }
+            catch (Exception e) { turnRead = false; Plugin.Log?.LogWarning("Deft Hands' turn of a ghost on a surface could not be read: " + e.Message); return false; }
+        }
+        internal static bool HasReset(ShipItem item)
+        {
+            if (!Installed) return false;
+            try { return DeftHandsApiCalls.HasReset(item); }
+            catch (Exception e) { Plugin.Log?.LogWarning("Deft Hands' reset key could not be read, so the wood pole or plank is picked up upright: " + e.Message); return false; }
+        }
     }
     internal static class DeftHandsApiCalls
     {
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static void AddRules() => global::DeftHands.Api.DeftHandsApi.AddRules(IsWood, new global::DeftHands.Api.ItemRules { RestoreHungPose = Never, ExtendedRotation = Never, LetGoPose = Never, DrawAside = Never });
+        internal static void AddRules()
+        {
+            global::DeftHands.Api.DeftHandsApi.AddRules(IsWood, new global::DeftHands.Api.ItemRules { RestoreHungPose = Never, ExtendedRotation = Never, LetGoPose = Never, DrawAside = Never });
+            global::DeftHands.Api.DeftHandsApi.ResetStarted += WoodPoles.DeftReset;
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool Turned(ShipItem item) => global::DeftHands.Api.DeftHandsApi.TryGetHangingPose(item, out var turn, out _) && turn != Quaternion.identity;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool HasReset(ShipItem item) => global::DeftHands.Api.DeftHandsApi.IsFeatureOn(item, global::DeftHands.Api.Feature.Reset);
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         internal static void HandBack(ShipItem item) => global::DeftHands.Api.DeftHandsApi.HandBack(item, false);
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -3109,6 +3603,7 @@ namespace TentandPlank
         internal static void StartPunt(ShipItem pole)
         {
             if (!pole || !pole.held || !pole.sold || pole.nailed || !WoodPoles.IsPole(pole)) return;
+            if (WoodShape.IsBent(pole)) { Notice.Show(Rules.BendStraightFirst); return; }
             if (!GameState.currentBoat || PlayerSwimming.swimming) { Notice.Show(PuntAboard); return; }
             if ((object)Braced != null) Release();
             Punting = pole; PuntBody = pole.itemRigidbodyC; pole.wallAttachment = false;
@@ -3209,6 +3704,7 @@ namespace TentandPlank
         internal static void Laid() { if (Braced) { Lay = 1; Raising = false; } }
         internal static void Brace(ShipItem pole)
         {
+            if (pole && WoodShape.IsBent(pole)) { Notice.Show(Rules.BendStraightFirst); return; }
             if ((object)Braced != null) Release();
             var copy = pole ? pole.itemRigidbodyC : null; var body = copy ? copy.GetBody() : null;
             if (!body || !pole.held || !pole.sold || pole.nailed) return;
@@ -3455,7 +3951,7 @@ namespace TentandPlank
         private static readonly Dictionary<Crest.SimpleFloatingObject, RodHeave> served = new Dictionary<Crest.SimpleFloatingObject, RodHeave>(new Same());
         private Rigidbody body; private Transform self; private Crest.SimpleFloatingObject floater; private Crest.SampleFlowHelper flow;
         private Vector3[] local, at, water, speed; private float[] shares;
-        private Vector3 up, axis; private int key; private float width;
+        private Vector3 up, axis, top; private int key; private float width; private bool flat;
         internal static bool Steps(Crest.SimpleFloatingObject f)
         {
             if (served.Count == 0 || !served.TryGetValue(f, out var heave)) return false;
@@ -3467,32 +3963,43 @@ namespace TentandPlank
             if (!b || !f || !item) return;
             var heave = copy.GetComponent<RodHeave>(); if (!heave) heave = copy.gameObject.AddComponent<RodHeave>();
             bool plank = WoodPlanks.IsPlank(item); var up = load != null ? load.up : Vector3.zero;
-            var axis = up != Vector3.zero ? up.normalized : Rules.FloatRightingOff(plank, plank && WoodPlanks.EndMode(item)) ? Vector3.forward : Vector3.up;
+            var bentUp = Vector3.up; bool flat = up == Vector3.zero && WoodCuts.FloatCurve(item, out _, out _, out bentUp);
+            var axis = up != Vector3.zero ? up.normalized : flat ? bentUp : Rules.FloatRightingOff(plank, plank && WoodPlanks.EndMode(item)) ? Vector3.forward : Vector3.up;
             var own = load == null ? WoodFields.BoxCol(copy) : null; if (!own) own = item.GetComponent<BoxCollider>();
             float mass = load != null ? PoleCarry.GroupMass(load) : item.mass;
-            int n = own ? Points(item, own, axis, null, 0) : 1;
-            if (load != null) foreach (var t in load.things) { var box = FloatBox(t); if (box) n += Points(t.item, box, Quaternion.Inverse(t.turn) * axis, null, 0); }
+            int n = own ? Points(item, own, axis, null, null, 0, 0, 0) : 1;
+            if (load != null) foreach (var t in load.things) { var box = FloatBox(t); if (box) n += Points(t.item, box, Quaternion.Inverse(t.turn) * axis, null, null, 0, 0, 0); }
             if (heave.local == null || heave.local.Length != n)
             { heave.local = new Vector3[n]; heave.shares = new float[n]; heave.at = new Vector3[n + 3]; heave.water = new Vector3[n + 3]; heave.speed = new Vector3[n + 3]; }
-            int k = own ? Points(item, own, axis, heave.local, 0) : 1;
-            if (!own) heave.local[0] = b.centerOfMass;
-            for (int i = 0; i < k; i++) heave.shares[i] = Rules.PointShare(item.mass, mass, k);
+            int k = own ? Points(item, own, axis, heave.local, heave.shares, 0, item.mass, mass) : 1;
+            if (!own) { heave.local[0] = b.centerOfMass; heave.shares[0] = Rules.PointShare(item.mass, mass, 1); }
             if (load != null) foreach (var t in load.things)
             {
                 var box = FloatBox(t); if (!box) continue;
-                int m = Points(t.item, box, Quaternion.Inverse(t.turn) * axis, heave.local, k);
-                for (int i = k; i < k + m; i++) { heave.local[i] = t.at + t.turn * heave.local[i]; heave.shares[i] = Rules.PointShare(t.item.mass, mass, m); }
+                int m = Points(t.item, box, Quaternion.Inverse(t.turn) * axis, heave.local, heave.shares, k, t.item.mass, mass);
+                for (int i = k; i < k + m; i++) heave.local[i] = t.at + t.turn * heave.local[i];
                 k += m;
             }
             heave.body = b; heave.self = copy.transform; heave.floater = f; heave.flow = WoodFields.FlowHelper(f); heave.up = up != Vector3.zero ? axis : Vector3.zero; heave.axis = axis;
+            heave.flat = flat; heave.top = flat ? axis : Vector3.up;
             heave.key = heave.GetInstanceID() ^ (n << 20); heave.width = WoodFields.SampleWidth(f); heave.enabled = true; served[f] = heave;
         }
         private static BoxCollider FloatBox(PoleCarry.Thing t) => !t.hung && t.item && PoleCarry.Wood(t.item) ? t.item.GetComponent<BoxCollider>() : null;
-        private static int Points(ShipItem item, BoxCollider box, Vector3 axis, Vector3[] into, int from)
+        private static int Points(ShipItem item, BoxCollider box, Vector3 axis, Vector3[] into, float[] shares, int from, float pieceMass, float groupMass)
         {
-            if (!WoodCuts.FloatBox(item, out var c, out var s, out var q)) return Rules.FloatPointsOf(box.center, box.size, axis, into, from);
-            int m = Rules.FloatPointsOf(Vector3.zero, s, Quaternion.Inverse(q) * axis, into, from);
-            if (into != null) for (int i = from; i < from + m; i++) into[i] = c + q * into[i];
+            if (WoodCuts.FloatCurve(item, out var curve, out var each, out _))
+            {
+                if (into != null) for (int i = 0; i < curve.Length; i++) { into[from + i] = curve[i]; shares[from + i] = Rules.PointShare(pieceMass, groupMass, 1) * each[i]; }
+                return curve.Length;
+            }
+            int m;
+            if (!WoodCuts.FloatBox(item, out var c, out var s, out var q)) m = Rules.FloatPointsOf(box.center, box.size, axis, into, from);
+            else
+            {
+                m = Rules.FloatPointsOf(Vector3.zero, s, Quaternion.Inverse(q) * axis, into, from);
+                if (into != null) for (int i = from; i < from + m; i++) into[i] = c + q * into[i];
+            }
+            if (shares != null) for (int i = from; i < from + m; i++) shares[i] = Rules.PointShare(pieceMass, groupMass, m);
             return m;
         }
         private void OnDestroy() { if (!ReferenceEquals(floater, null)) served.Remove(floater); }
@@ -3536,7 +4043,11 @@ namespace TentandPlank
                 else
                 {
                     float upright = WoodFields.Righting(floater);
-                    if (upright != 0f) b.AddTorque(Vector3.Cross(q * Vector3.up, data ? Rules.CrestNormal(water[n], water[n + 1], water[n + 2], Rules.CrestNormalStep) : Vector3.up) * upright, ForceMode.Acceleration);
+                    if (upright != 0f)
+                    {
+                        var side = q * top; if (flat && side.y < 0f) side = -side;
+                        b.AddTorque(Vector3.Cross(side, data ? Rules.CrestNormal(water[n], water[n + 1], water[n + 2], Rules.CrestNormalStep) : Vector3.up) * upright, ForceMode.Acceleration);
+                    }
                 }
                 var frame = q * b.inertiaTensorRotation;
                 torque += frame * Rules.TurnDragTorque(new Quaternion(-frame.x, -frame.y, -frame.z, frame.w) * w, b.inertiaTensor, floater._dragInWaterRotational, Time.fixedDeltaTime);
@@ -3562,7 +4073,7 @@ namespace TentandPlank
         static void Postfix(DockPushCol __instance) => PoleBrace.DockSeen(__instance);
     }
     internal static class PoleKeysPatch
-    { internal static void Postfix(GoPointer __instance) { if (!WoodPoles.Registered) return; WoodPoles.Keys(__instance); WoodPlanks.Tables(__instance); WoodPoles.SeeHeld(__instance); PoleBrace.HoldTilt(); WoodPoles.HoldLow(__instance); PoleBrace.Highlight(); PoleText.Update(__instance); } }
+    { internal static void Postfix(GoPointer __instance) { if (!WoodPoles.Registered) return; WoodBends.Update(__instance); WoodPoles.Keys(__instance); WoodPlanks.Tables(__instance); WoodPoles.SeeHeld(__instance); PoleBrace.HoldTilt(); WoodPoles.HoldLow(__instance); PoleBrace.Highlight(); PoleText.Update(__instance); GroupKeys.Update(__instance); } }
     [HarmonyPatch(typeof(ShipItem), "OnDrop")] internal static class PoleDropPatch
     {
         static void Postfix(ShipItem __instance)
@@ -3590,12 +4101,12 @@ namespace TentandPlank
     { static void Postfix(ShipItem __instance) { if (WoodPoles.IsPole(__instance)) __instance.description = WoodPoles.SizeText(__instance); else if (WoodPlanks.IsPlank(__instance) && __instance.lookText == "" && !Rules.PlankPlain(WoodPlanks.Shape(__instance))) __instance.description = WoodPlanks.SizeText(__instance); } }
     internal static class PolePickupPatch
     {
-        internal static void Prefix(ShipItem __instance) { if (WoodPoles.Registered) PoleCarry.PickedUp(__instance); }
+        internal static void Prefix(ShipItem __instance) { if (!WoodPoles.Registered) return; WoodPoles.ReadAngle(__instance); PoleCarry.PickedUp(__instance); }
         internal static void Postfix(ShipItem __instance)
         {
-            if (WoodPlanks.IsPlank(__instance)) { if (WoodPlanks.EndMode(__instance)) WoodPoles.ResetLean(__instance); return; }
+            if (WoodPlanks.IsPlank(__instance)) { if (WoodPlanks.EndMode(__instance)) { WoodPoles.ResetLean(__instance); WoodPoles.SetAngle(__instance); } return; }
             if (!WoodPoles.IsPole(__instance)) return;
-            WoodPoles.ResetLean(__instance);
+            WoodPoles.ResetLean(__instance); WoodPoles.SetAngle(__instance);
             if (__instance.sold) InventoryBrace.TakenOut(__instance);
             if (__instance.sold && !global::Settings.controlsTextEnabled) Notice.Show(WoodPoles.PickupNotice(__instance));
         } }
@@ -3621,6 +4132,7 @@ namespace TentandPlank
         {
             if (!__runOriginal) return;
             WoodCuts.Removed(__instance);
+            if (PoleCarry.Wood(__instance)) WoodGroups.Removed(__instance);
             if (PoleCarry.Active) PoleCarry.Removed(__instance);
             if (WaterEntry.Tarps.Registered && __instance.nailed)
             {
@@ -3725,7 +4237,7 @@ namespace TentandPlank
         internal const float Near = .02f, Straight = .996f;
         internal const string LengthFixed = "Length fixed: things on the pole";
         internal const string PlankFixed = "Size fixed: things on the plank";
-        internal sealed class Thing { internal ShipItem item, hook, via; internal Vector3 at; internal Quaternion turn; internal bool hung; }
+        internal sealed class Thing { internal ShipItem item, hook; internal Vector3 at; internal Quaternion turn; internal bool hung; }
         internal sealed class Load
         {
             internal ShipItem pole; internal float reach, mass; internal bool steady; internal Vector3 up;
@@ -3746,7 +4258,7 @@ namespace TentandPlank
             {
                 var c = p ? p.GetComponent<ShipItem>() : null; if (!c || c == rod || !Fixed(c)) continue;
                 var item = Piece(c); if (!under && Rules.Beneath(on, item, Near)) continue;
-                if (Rules.FaceOn(on, item, Rules.TouchGap) || item.nailed && on.boxed && item.boxed && (on.plank || on.pole) && (item.plank || item.pole) && Rules.PieceRests(on, item, Near)) return true;
+                if (Rules.FaceOn(on, item, Rules.TouchGap)) return true;
             }
             return false;
         }
@@ -3763,7 +4275,8 @@ namespace TentandPlank
         internal static void WithdrawnFromCrate(ShipItem pole) { crateWithdrawn = pole; crateWithdrawnFrame = Time.frameCount; }
         internal static bool Stored(ShipItem pole) => pole.itemRigidbodyC.GetCurrentInventorySlot() || pole.transform.localScale != Vector3.one
             || pole == crateWithdrawn && Time.frameCount == crateWithdrawnFrame;
-        internal static bool On(ShipItem pole, ShipItem item) => pole && item && Rules.Rides(Piece(pole), Piece(item), Rules.TouchGap);
+        internal static bool On(ShipItem pole, ShipItem item) => pole && item && (Wood(pole) && Wood(item) ? WoodGroups.Same(pole, item) : Rules.Rides(Piece(pole), Piece(item), Rules.TouchGap));
+        internal static bool Touch(ShipItem a, ShipItem b) => a && b && Rules.Touching(Piece(a), Piece(b), Rules.GroupGap);
         internal static bool Wood(ShipItem item) => WoodPoles.IsPole(item) || WoodPlanks.IsPlank(item);
         internal static Rules.RidePiece Piece(ShipItem item) => Piece(item, item.transform.position, item.transform.rotation);
         internal static Rules.RidePiece Piece(ShipItem item, Vector3 at, Quaternion turn)
@@ -3775,7 +4288,7 @@ namespace TentandPlank
             p.plank = shape.plank; p.pole = shape.pole;
             if (p.pole) { p.rod = true; p.length = shape.length; p.radius = p.halfSide = p.halfUp = shape.halfSide; }
             else if (p.plank) { p.rod = shape.rod; p.halfSide = shape.halfSide; p.halfUp = shape.halfUp; }
-            if (shape.cut && WoodCuts.Count > 0) WoodCuts.Solid(item, ref p);
+            if ((shape.cut || shape.bent) && WoodCuts.Count > 0) WoodCuts.Solid(item, ref p);
             return p;
         }
         internal static bool OnBox(ShipItem plank, ShipItem item) => plank && item && Rules.OnBoxFace(Piece(plank), Piece(item), Near);
@@ -3796,70 +4309,68 @@ namespace TentandPlank
         internal static void PickedUp(ShipItem item)
         {
             Leave(item);
-            if (!(WoodPoles.IsPole(item) || WoodPlanks.IsPlank(item)) || !item.sold || !item.itemRigidbodyC || Stored(item)) return;
-            var pole = item; Prune(); var last = Of(pole);
-            var lastThings = Recall(pole); if (last != null) lastThings = last.things.Where(t => !t.hung && t.item).ToList(); Forget(last);
-            var all = SaveLoadManager.instance ? SaveLoadManager.instance.GetCurrentPrefabs() : null; if (all == null) return;
-            var candidates = new List<ShipItem>(); var pieces = new List<Rules.RidePiece>(); var index = new Dictionary<ShipItem, int>();
-            foreach (var p in all)
-            {
-                var c = p ? p.GetComponent<ShipItem>() : null; if (c == pole || !Fixed(c) || index.ContainsKey(c)) continue;
-                index[c] = candidates.Count; candidates.Add(c); pieces.Add(Piece(c));
-            }
-            var basePiece = Piece(pole);
-            var seen = new bool[candidates.Count]; var via = new ShipItem[candidates.Count]; var found = new List<ShipItem>(); var loose = new List<ShipItem>(); var open = new Queue<int>(); open.Enqueue(-1);
-            var keptVia = KeptRiders(pole, lastThings, index);
-            if (keptVia != null)
-                for (int j = 0; j < candidates.Count; j++)
-                    if (keptVia.TryGetValue(candidates[j], out var link)) { seen[j] = true; via[j] = link; found.Add(candidates[j]); if (pieces[j].plank || pieces[j].pole) open.Enqueue(j); }
-            while (open.Count > 0)
-            {
-                int i = open.Dequeue(); var on = i < 0 ? pole : candidates[i]; var onPiece = i < 0 ? basePiece : pieces[i];
-                for (int j = 0; j < candidates.Count; j++)
-                {
-                    if (seen[j] || !Rules.Rides(onPiece, pieces[j], Rules.TouchGap)) continue;
-                    var c = candidates[j]; seen[j] = true;
-                    if (c.nailed) { found.Add(c); via[j] = on; if (pieces[j].plank || pieces[j].pole) open.Enqueue(j); } else loose.Add(c);
-                }
-            }
+            if (!Wood(item) || !item.sold || !item.itemRigidbodyC || Stored(item)) return;
+            var pole = item; Prune(); var boat = pole.currentActualBoat;
+            var before = new List<Thing>(); var last = Of(pole); if (last != null) before.AddRange(last.things); Forget(last);
+            var members = WoodGroups.Carried(pole, c => Carriable(c, boat));
+            foreach (var m in members) { var own = Of(m); if (own != null) { before.AddRange(own.things); Forget(own); } }
+            var carried = new List<ShipItem>(members.Count + 1) { pole }; carried.AddRange(members);
+            var pieces = new List<Rules.RidePiece>(carried.Count); foreach (var c in carried) pieces.Add(Piece(c));
+            var seen = new HashSet<ShipItem>(carried); var found = new List<ShipItem>(members); var loose = new List<ShipItem>();
+            foreach (var t in before) if (!t.hung && t.item && !Wood(t.item) && seen.Add(t.item)) Sort(t.item, pieces, found, loose);
+            foreach (var c in carried) NearThings(c, seen, pieces, found, loose);
+            var took = new HashSet<ShipItem>(found); took.UnionWith(loose); took.Add(pole); int freed = 0;
+            foreach (var t in before)
+                if (!t.hung && t.item && t.item.itemRigidbodyC && !took.Contains(t.item)) { Leave(t.item); t.item.nailed = false; t.item.itemRigidbodyC.attached = false; freed++; }
             foreach (var c in loose) { Leave(c); c.itemRigidbodyC.attached = false; }
+            foreach (var m in members) if (!m.nailed && !m.itemRigidbodyC.attached) m.itemRigidbodyC.attached = true;
+            bool plank = WoodPlanks.IsPlank(pole);
             if (found.Count == 0)
             {
-                if (loose.Count > 0) Plugin.Log?.LogInfo("Wood pole picked up: " + loose.Count + " thing(s) on it not locked, let go.");
+                if (loose.Count + freed > 0) Plugin.Log?.LogInfo((plank ? "Wood plank" : "Wood pole") + " picked up: " + (loose.Count + freed) + " thing(s) on it not locked or not in its group, let go.");
                 return;
             }
-            bool plank = WoodPlanks.IsPlank(pole);
             var load = new Load { pole = pole, up = Rules.GroupUp(Quaternion.Inverse(pole.transform.rotation) * (pole.currentActualBoat ? pole.currentActualBoat.up : Vector3.up), !Rules.FloatRightingOff(plank, plank && WoodPlanks.EndMode(pole))) };
-            var links = new List<ShipItem>(found.Count);
-            foreach (var c in found) links.Add(via[index[c]]);
-            int hung = Form(load, found, links);
+            int hung = Form(load, found);
             int untied = 0;
             if (WaterEntry.Tarps.Registered) foreach (var c in found) { untied += WaterEntry.Tarps.UntieFrom(c); if (WoodPoles.IsPole(c)) WaterEntry.TarpCloth.PoleMoved(c, true); }
-            Plugin.Log?.LogInfo((WoodPlanks.IsPlank(pole) ? "Wood plank" : "Wood pole") + " picked up with " + found.Count + " locked thing(s) on it" + (hung > 0 ? ", " + hung + " hung on its hooks" : "") + (loose.Count > 0 ? ", " + loose.Count + " not locked let go" : "") +
-                ", reach " + WoodPoles.Format(load.reach) + (untied > 0 ? "; " + untied + " canvas tarp(s) untied" : "") + ".");
+            Plugin.Log?.LogInfo((plank ? "Wood plank" : "Wood pole") + " picked up with " + members.Count + " piece(s) of its group and " + (found.Count - members.Count) + " locked thing(s)" + (hung > 0 ? ", " + hung + " hung on its hooks" : "") +
+                (loose.Count + freed > 0 ? ", " + (loose.Count + freed) + " not locked or not in its group let go" : "") + ", reach " + WoodPoles.Format(load.reach) + (untied > 0 ? "; " + untied + " canvas tarp(s) untied" : "") + ".");
         }
-        private static Dictionary<ShipItem, ShipItem> KeptRiders(ShipItem pole, List<Thing> things, Dictionary<ShipItem, int> candidates)
+        private static bool Carriable(ShipItem c, Transform boat)
         {
-            if (things == null || things.Count == 0) return null;
-            var at = new Dictionary<ShipItem, int>();
-            for (int k = 0; k < things.Count; k++) at[things[k].item] = k;
-            var links = new int[things.Count]; var nailed = new bool[things.Count];
-            for (int k = 0; k < things.Count; k++)
-            {
-                var t = things[k]; nailed[k] = t.item.nailed && candidates.ContainsKey(t.item);
-                links[k] = t.via == pole ? -1 : t.via && at.TryGetValue(t.via, out var m) ? m : -2;
-            }
-            var kept = Rules.KeptRiders(links, nailed); var result = new Dictionary<ShipItem, ShipItem>();
-            for (int k = 0; k < things.Count; k++) if (kept[k]) result[things[k].item] = things[k].via;
-            return result;
+            var copy = c ? c.itemRigidbodyC : null;
+            return copy && c.sold && !c.held && PoleBrace.Braced != c && !copy.GetCurrentInventorySlot() && !copy.GetCurrentBox() && !copy.inStove
+                && c.transform.localScale == Vector3.one && c.currentActualBoat == boat;
         }
-        private static int Form(Load load, List<ShipItem> found, List<ShipItem> links)
+        private static void Sort(ShipItem thing, List<Rules.RidePiece> pieces, List<ShipItem> found, List<ShipItem> loose)
+        {
+            if (!Fixed(thing)) return;
+            var p = Piece(thing);
+            for (int k = 0; k < pieces.Count; k++) if (Rules.Rides(pieces[k], p, Rules.TouchGap)) { (thing.nailed ? found : loose).Add(thing); return; }
+        }
+        private static void NearThings(ShipItem piece, HashSet<ShipItem> seen, List<Rules.RidePiece> pieces, List<ShipItem> found, List<ShipItem> loose)
+        {
+            var copy = piece.itemRigidbodyC; if (!copy) return;
+            var t = copy.transform; var box = WoodShape.Box(piece);
+            int n = JoinOverlap(t, box);
+            if (n == joinHits.Length) { joinHits = new Collider[n * 2]; n = JoinOverlap(t, box); }
+            for (int i = 0; i < n; i++)
+            {
+                var c = joinHits[i]; if (!c) continue;
+                var on = GroupBody.RiderOf(c); var other = c.GetComponentInParent<ItemRigidbody>();
+                if (!on) on = other ? other.GetShipItem() : c.GetComponentInParent<ShipItem>();
+                if (!on || Wood(on) || !seen.Add(on)) continue;
+                Sort(on, pieces, found, loose);
+            }
+        }
+        private static int Form(Load load, List<ShipItem> found)
         {
             var pole = load.pole; var frame = pole.transform;
             for (int i = 0; i < found.Count; i++)
             {
                 var c = found[i]; Leave(c);
-                load.things.Add(new Thing { item = c, via = links[i], at = frame.InverseTransformPoint(c.transform.position), turn = Quaternion.Inverse(frame.rotation) * c.transform.rotation });
+                load.things.Add(new Thing { item = c, at = frame.InverseTransformPoint(c.transform.position), turn = Quaternion.Inverse(frame.rotation) * c.transform.rotation });
                 riding[c] = load;
             }
             int hung = 0;
@@ -3874,11 +4385,9 @@ namespace TentandPlank
 
         internal const int RebuildSteps = 10;
         private static readonly Dictionary<ShipItem, Rules.GroupRecord> pending = new Dictionary<ShipItem, Rules.GroupRecord>();
-        private static readonly Dictionary<ShipItem, List<Thing>> recalled = new Dictionary<ShipItem, List<Thing>>();
         private static readonly WaitForFixedUpdate fixedStep = new WaitForFixedUpdate();
         private static bool rebuilding; private static int quiet;
         internal static int Waiting => pending.Count;
-        internal static int Recalled(ShipItem pole) => pole && recalled.TryGetValue(pole, out var things) ? things.Count : 0;
         private static int IdOf(ShipItem item) { var s = item ? item.GetComponent<SaveablePrefab>() : null; return s ? s.instanceId : 0; }
         private static bool Saved(Load load) => load != null && load.pole && load.pole.itemRigidbodyC && load.things.Count > 0 && (load.pole.held || !load.pole.nailed && !load.pole.itemRigidbodyC.attached);
         private static bool Unfixed(ShipItem item)
@@ -3886,11 +4395,6 @@ namespace TentandPlank
             var copy = item ? item.itemRigidbodyC : null;
             return copy && item.sold && !item.held && !item.nailed && PoleBrace.Braced != item && !riding.ContainsKey(item) && !loads.ContainsKey(copy)
                 && !copy.GetCurrentInventorySlot() && !copy.GetCurrentBox() && !copy.inStove && item.transform.localScale == Vector3.one;
-        }
-        private static List<Thing> Recall(ShipItem pole)
-        {
-            if (recalled.Count == 0 || !recalled.TryGetValue(pole, out var things)) return null;
-            recalled.Remove(pole); things.RemoveAll(t => !t.item); return things;
         }
         internal static void WriteGroup(SaveablePrefab saveable, SavePrefabData data)
         {
@@ -3903,9 +4407,6 @@ namespace TentandPlank
                 foreach (var t in load.things) if (t.item == item && !t.hung) { rider = t; break; }
                 if (rider == null) return;
                 record.kind = Rules.GroupRider; record.baseId = IdOf(load.pole);
-                bool linked = false; if (rider.via && rider.via != load.pole) foreach (var t in load.things) if (t.item == rider.via && !t.hung) { linked = true; break; }
-                int viaId = linked ? IdOf(rider.via) : 0;
-                record.linkId = rider.via && rider.via == load.pole ? 0 : viaId > 0 ? viaId : IdOf(item);
                 frame = Frame(load.pole);
             }
             else if ((load = Of(item)) != null && load.pole == item)
@@ -3945,9 +4446,9 @@ namespace TentandPlank
         {
             if (pending.Count == 0) return;
             var records = new List<KeyValuePair<ShipItem, Rules.GroupRecord>>(pending); pending.Clear(); Prune();
-            var byId = new Dictionary<int, ShipItem>(); var ridersOf = new Dictionary<ShipItem, List<ShipItem>>(); var linkOf = new Dictionary<ShipItem, int>();
+            var byId = new Dictionary<int, ShipItem>(); var ridersOf = new Dictionary<ShipItem, List<ShipItem>>();
             foreach (var p in records) { int id = p.Key ? IdOf(p.Key) : 0; if (id > 0) byId[id] = p.Key; }
-            int freed = 0, groups = 0, pieces = 0, kept = 0, left = 0;
+            int freed = 0, groups = 0, pieces = 0, made = 0, left = 0;
             foreach (var p in records)
             {
                 var item = p.Key; var r = p.Value; if (!item) continue;
@@ -3956,10 +4457,10 @@ namespace TentandPlank
                 {
                     if (!byId.TryGetValue(r.baseId, out var b) || b == item) { left++; continue; }
                     if (!ridersOf.TryGetValue(b, out var list)) ridersOf[b] = list = new List<ShipItem>();
-                    list.Add(item); linkOf[item] = r.linkId;
+                    list.Add(item);
                 }
             }
-            var loose = new List<Load>(); var found = new List<List<ShipItem>>(); var links = new List<List<ShipItem>>(); int held = 0;
+            var loose = new List<Load>(); var found = new List<List<ShipItem>>(); int held = 0;
             var none = new List<ShipItem>(); var near = new List<Rules.RidePiece>();
             foreach (var p in records)
             {
@@ -3972,39 +4473,35 @@ namespace TentandPlank
                 foreach (var m in riders) if (Fixed(m) && !riding.ContainsKey(m) && !loads.ContainsKey(m.itemRigidbodyC)) { var piece = Piece(m); members.Add(m); near.Add(piece); reach += 2 * piece.reach; }
                 for (int i = members.Count - 1; i >= 0; i--) if ((near[i].box.c - basePiece.box.c).sqrMagnitude > reach * reach) members.RemoveAt(i);
                 left += riders.Count - members.Count;
-                var set = new HashSet<ShipItem>(members); var memberLinks = new List<ShipItem>(members.Count);
-                foreach (var m in members) { int link = linkOf[m]; memberLinks.Add(link == 0 ? b : byId.TryGetValue(link, out var on) && on != m && set.Contains(on) ? on : null); }
                 if (r.kind == Rules.GroupHeld)
                 {
                     if (members.Count == 0) continue;
-                    var things = new List<Thing>(members.Count);
-                    for (int i = 0; i < members.Count; i++) things.Add(new Thing { item = members[i], via = memberLinks[i] });
-                    recalled[b] = things; kept += things.Count; held++;
+                    held++; if (WoodGroups.Migrate(b, members)) made++;
                     continue;
                 }
-                loose.Add(new Load { pole = b, up = Rules.UpOf(r.up) }); found.Add(members); links.Add(memberLinks);
+                loose.Add(new Load { pole = b, up = Rules.UpOf(r.up) }); found.Add(members);
             }
             foreach (var rest in ridersOf.Values) left += rest.Count;
-            if (loose.Count > 0) JoinFaces(loose, found, links);
+            if (loose.Count > 0) JoinFaces(loose, found);
             for (int g = 0; g < loose.Count; g++)
             {
                 var load = loose[g];
-                if (found[g].Count > 0) { Form(load, found[g], links[g]); groups++; pieces += found[g].Count; } else freed++;
+                if (found[g].Count > 0) { if (WoodGroups.Migrate(load.pole, found[g])) made++; Form(load, found[g]); groups++; pieces += found[g].Count; } else freed++;
                 load.pole.itemRigidbodyC.attached = false;
             }
-            if (freed + groups + kept + left > 0)
-                Plugin.Log?.LogInfo("Wood groups after the load: " + groups + " rebuilt with " + pieces + " thing(s)" + (kept > 0 ? ", " + kept + " thing(s) kept for the next pick-up of " + held + " group(s) held at the save" : "") +
+            if (freed + groups + held + left > 0)
+                Plugin.Log?.LogInfo("Wood groups after the load: " + groups + " rebuilt with " + pieces + " thing(s)" + (held > 0 ? ", " + held + " held at the save left hanging for the next pick-up" : "") + (made > 0 ? ", " + made + " made groups of a save from before hand-made groups" : "") +
                     (freed > 0 ? ", " + freed + " lone plank(s) or pole(s) freed" : "") + (left > 0 ? ", " + left + " left as loaded (base missing or out of reach)" : "") + ".");
         }
-        private static void JoinFaces(List<Load> loose, List<List<ShipItem>> found, List<List<ShipItem>> links)
+        private static void JoinFaces(List<Load> loose, List<List<ShipItem>> found)
         {
             var all = SaveLoadManager.instance ? SaveLoadManager.instance.GetCurrentPrefabs() : null; if (all == null) return;
-            var woods = new List<List<ShipItem>>(loose.Count); var pieces = new List<List<Rules.RidePiece>>(loose.Count);
+            var pieces = new List<List<Rules.RidePiece>>(loose.Count);
             for (int g = 0; g < loose.Count; g++)
             {
                 var w = new List<ShipItem>(found[g].Count + 1) { loose[g].pole }; w.AddRange(found[g]);
                 var p = new List<Rules.RidePiece>(w.Count); foreach (var x in w) p.Add(Piece(x));
-                woods.Add(w); pieces.Add(p);
+                pieces.Add(p);
             }
             var taken = new HashSet<ShipItem>();
             foreach (var s in all)
@@ -4013,7 +4510,7 @@ namespace TentandPlank
                 var item = Piece(c); bool joined = false;
                 for (int g = 0; g < loose.Count && !joined; g++)
                     for (int k = 0; k < pieces[g].Count && !joined; k++)
-                        if (Rules.Rides(pieces[g][k], item, Rules.TouchGap)) { found[g].Add(c); links[g].Add(woods[g][k]); joined = true; }
+                        if (Rules.Rides(pieces[g][k], item, Rules.TouchGap)) { found[g].Add(c); joined = true; }
             }
         }
         internal static void Dropped(ShipItem pole, Vector3 handUp)
@@ -4035,7 +4532,7 @@ namespace TentandPlank
             int n = JoinOverlap(t, box);
             if (n == joinHits.Length) { joinHits = new Collider[n * 2]; n = JoinOverlap(t, box); }
             var piece = Piece(item, at, turn);
-            Load load = null; ShipItem via = null;
+            Load load = null; bool wood = Wood(item);
             for (int i = 0; i < n && load == null; i++)
             {
                 var c = joinHits[i]; if (!c) continue;
@@ -4045,19 +4542,20 @@ namespace TentandPlank
                 if (!riding.TryGetValue(on, out var found) && on.itemRigidbodyC) loads.TryGetValue(on.itemRigidbodyC, out found);
                 if (found == null || found == own || !found.pole || found.pole.held) continue;
                 CopyPose(on, out var onAt, out var onTurn);
-                if (!Rules.Rides(Piece(on, onAt, onTurn), piece, Rules.TouchGap)) continue;
-                load = found; via = on;
+                var onPiece = Piece(on, onAt, onTurn);
+                if (wood ? !Rules.Touching(onPiece, piece, Rules.GroupGap) : !Rules.Rides(onPiece, piece, Rules.TouchGap)) continue;
+                load = found;
             }
             if (load == null) return;
             CopyPose(load.pole, out var baseAt, out var baseTurn); var back = Quaternion.Inverse(baseTurn);
-            load.things.Add(new Thing { item = item, via = via, at = back * (at - baseAt), turn = back * turn });
+            load.things.Add(new Thing { item = item, at = back * (at - baseAt), turn = back * turn });
             riding[item] = load;
             var lantern = HungOn(item);
             if (lantern && !riding.ContainsKey(lantern)) { load.things.Add(new Thing { item = lantern, hook = item, hung = true }); riding[lantern] = load; }
             int moved = own != null ? Merge(own, load, at, turn, baseAt, back) : 0;
             Chain(load);
             if (item.currentActualBoat != load.pole.currentActualBoat) Board(item, load.pole);
-            Plugin.Log?.LogInfo((WoodPlanks.IsPlank(item) ? "Wood plank" : WoodPoles.IsPole(item) ? "Wood pole" : item.name) + " attached onto a loose group: it rides with it" + (moved > 0 ? ", with the " + moved + " thing(s) it carried" : "") + " (" + load.things.Count + " thing(s) on its base).");
+            Plugin.Log?.LogInfo((WoodPlanks.IsPlank(item) ? "Wood plank" : WoodPoles.IsPole(item) ? "Wood pole" : item.name) + " attached onto a loose group: it rides with it" + (wood ? " (in no hand-made group until grouped)" : "") + (moved > 0 ? ", with the " + moved + " thing(s) it carried" : "") + " (" + load.things.Count + " thing(s) on its base).");
         }
         private static int JoinOverlap(Transform t, WoodBox box) => box.found
             ? Physics.OverlapBoxNonAlloc(t.TransformPoint(box.center), box.size * .5f + new Vector3(Rules.TouchGap, Rules.TouchGap, Rules.TouchGap), joinHits, t.rotation, ~0, QueryTriggerInteraction.Collide)
@@ -4077,7 +4575,7 @@ namespace TentandPlank
             {
                 if (!x.item || x.item == into.pole) continue;
                 if (x.hung) { into.things.Add(x); riding[x.item] = into; moved++; continue; }
-                into.things.Add(new Thing { item = x.item, via = x.via, at = back * (at + turn * x.at - baseAt), turn = back * (turn * x.turn) });
+                into.things.Add(new Thing { item = x.item, at = back * (at + turn * x.at - baseAt), turn = back * (turn * x.turn) });
                 riding[x.item] = into; moved++;
             }
             own.things.Clear();
@@ -4189,7 +4687,7 @@ namespace TentandPlank
             if (!pole.held && (pole.nailed || copy.attached)) { End(load); return; }
             if (PoleBrace.Braced == pole || !WoodPoles.IsPole(pole)) return;
             var box = WoodFields.BoxCol(copy); var body = copy.GetBody(); bool changed = false;
-            if (box && Mathf.Abs(box.size.z - load.reach) > 1e-3f && !WoodShape.IsCut(pole)) { box.size = new Vector3(box.size.x, box.size.y, load.reach); box.center = new Vector3(box.center.x, box.center.y, -load.reach / 2); changed = true; }
+            if (box && Mathf.Abs(box.size.z - load.reach) > 1e-3f && !WoodShape.IsShaped(pole)) { box.size = new Vector3(box.size.x, box.size.y, load.reach); box.center = new Vector3(box.center.x, box.center.y, -load.reach / 2); changed = true; }
             if (body && Mathf.Abs(body.mass - load.mass) > 1e-3f) { body.mass = load.mass; changed = true; }
             if (changed) Steady(load);
         }
@@ -4238,7 +4736,6 @@ namespace TentandPlank
             foreach (var dead in loads.Where(x => !x.Key || !x.Value.pole).Select(x => x.Value).ToList()) { Remove(dead); dead.things.Clear(); }
             foreach (var dead in riding.Keys.Where(k => !k).ToList()) riding.Remove(dead);
             GroupBody.Forget();
-            if (recalled.Count > 0) foreach (var dead in recalled.Keys.Where(k => !k).ToList()) recalled.Remove(dead);
         }
         private static void Leave(ShipItem item)
         {
@@ -4276,6 +4773,244 @@ namespace TentandPlank
             var load = Of(item); if (load != null) LetGo(load);
             Leave(item);
         }
+    }
+    internal static class WoodGroups
+    {
+        internal static string Key => Plugin.Guid + ".groups";
+        private static readonly Dictionary<int, int> groupOf = new Dictionary<int, int>();
+        private static readonly Dictionary<int, List<int>> members = new Dictionary<int, List<int>>();
+        private static readonly Dictionary<int, ShipItem> itemOf = new Dictionary<int, ShipItem>();
+        private static int next = 1, mappedFrame = -1; private static string unread;
+        internal static int Count => members.Count;
+        internal static int Pieces => groupOf.Count;
+        internal static int Of(ShipItem item) { int id = WoodCuts.IdOf(item); return id > 0 && groupOf.TryGetValue(id, out int g) ? g : 0; }
+        internal static bool Same(ShipItem a, ShipItem b) { int g = Of(a); return g != 0 && g == Of(b); }
+        internal static int Size(int group) => members.TryGetValue(group, out var ids) ? ids.Count : 0;
+        internal static ShipItem Find(int id)
+        {
+            if (itemOf.TryGetValue(id, out var item) && item && WoodCuts.IdOf(item) == id) return item;
+            if (mappedFrame == Time.frameCount) return null;
+            mappedFrame = Time.frameCount; itemOf.Clear();
+            foreach (var p in WoodPlanks.Live) { int i = WoodCuts.IdOf(p); if (i > 0) itemOf[i] = p; }
+            foreach (var p in WoodPoles.Live) { int i = WoodCuts.IdOf(p); if (i > 0) itemOf[i] = p; }
+            return itemOf.TryGetValue(id, out item) && item ? item : null;
+        }
+        internal static void LiveMembers(int group, ShipItem except, List<ShipItem> into)
+        {
+            into.Clear(); if (!members.TryGetValue(group, out var ids)) return;
+            for (int i = 0; i < ids.Count; i++) { var it = Find(ids[i]); if (it && it != except) into.Add(it); }
+        }
+        private static int NewNumber() { while (members.ContainsKey(next)) next++; return next++; }
+        internal static int Make(List<ShipItem> pieces)
+        {
+            int g = NewNumber(); members[g] = new List<int>();
+            foreach (var p in pieces) Put(p, g);
+            if (members.TryGetValue(g, out var ids) && ids.Count < 2) End(g);
+            return g;
+        }
+        internal static void Add(int group, List<ShipItem> pieces) { if (members.ContainsKey(group)) foreach (var p in pieces) Put(p, group); }
+        private static void Put(ShipItem p, int g)
+        {
+            int id = WoodCuts.IdOf(p); if (id <= 0 || groupOf.TryGetValue(id, out int was) && was == g) return;
+            Take(id); groupOf[id] = g; members[g].Add(id); itemOf[id] = p;
+        }
+        private static void Take(int id)
+        {
+            if (!groupOf.TryGetValue(id, out int g)) return;
+            groupOf.Remove(id);
+            if (members.TryGetValue(g, out var ids)) { ids.Remove(id); if (ids.Count < 2) End(g); }
+        }
+        private static void End(int g)
+        {
+            if (!members.TryGetValue(g, out var ids)) return;
+            members.Remove(g); foreach (var id in ids) groupOf.Remove(id);
+        }
+        internal static string Leave(ShipItem item)
+        {
+            int id = WoodCuts.IdOf(item); if (id <= 0 || !groupOf.TryGetValue(id, out int g) || !members.TryGetValue(g, out var ids)) return null;
+            groupOf.Remove(id); ids.Remove(id);
+            var live = new List<ShipItem>(); var gone = new List<int>();
+            foreach (var m in ids) { var it = Find(m); if (it) live.Add(it); else gone.Add(m); }
+            var pieces = new List<Rules.RidePiece>(live.Count); foreach (var it in live) pieces.Add(PoleCarry.Piece(it));
+            var parts = Rules.TouchParts(live.Count, (a, b) => Rules.Touching(pieces[a], pieces[b], Rules.GroupGap));
+            parts.Sort((a, b) => b.Count.CompareTo(a.Count)); if (parts.Count == 0) parts.Add(new List<int>());
+            End(g);
+            int groups = 0, left = 0;
+            for (int k = 0; k < parts.Count; k++)
+            {
+                var part = parts[k]; if (part.Count + (k == 0 ? gone.Count : 0) < 2) continue;
+                int ng = k == 0 ? g : NewNumber(); var into = members[ng] = new List<int>();
+                foreach (int i in part) { int pid = WoodCuts.IdOf(live[i]); groupOf[pid] = ng; into.Add(pid); }
+                if (k == 0) foreach (int pid in gone) { groupOf[pid] = ng; into.Add(pid); }
+                groups++; left += into.Count;
+            }
+            Plugin.Log?.LogInfo("Wood piece " + id + " taken out of its group: " + left + " piece(s) left in " + groups + " group(s).");
+            return Rules.GroupLeft(left, groups);
+        }
+        internal static List<ShipItem> Carried(ShipItem pole, Func<ShipItem, bool> can)
+        {
+            var result = new List<ShipItem>(); int g = Of(pole); if (g == 0) return result;
+            var cand = new List<ShipItem> { pole }; var drop = new List<int>();
+            foreach (var id in members[g])
+            {
+                var it = Find(id); if (!it || it == pole) continue;
+                if (can(it)) cand.Add(it); else drop.Add(id);
+            }
+            var pieces = new List<Rules.RidePiece>(cand.Count); foreach (var c in cand) pieces.Add(PoleCarry.Piece(c));
+            var parts = Rules.TouchParts(cand.Count, (a, b) => Rules.Touching(pieces[a], pieces[b], Rules.GroupGap));
+            for (int k = 0; k < parts.Count; k++)
+                foreach (int i in parts[k]) { if (i == 0) continue; if (k == 0) result.Add(cand[i]); else drop.Add(WoodCuts.IdOf(cand[i])); }
+            foreach (var id in drop) Take(id);
+            if (drop.Count > 0) Plugin.Log?.LogInfo("Wood group picked up: " + drop.Count + " of its piece(s) no longer touching it or not where it is, taken out of the group.");
+            return result;
+        }
+        internal static bool Migrate(ShipItem b, List<ShipItem> riders)
+        {
+            var wood = new List<ShipItem> { b }; foreach (var r in riders) if (PoleCarry.Wood(r)) wood.Add(r);
+            if (wood.Count < 2) return false;
+            foreach (var w in wood) if (Of(w) != 0) return false;
+            Make(wood);
+            return true;
+        }
+        internal static void Removed(ShipItem item)
+        {
+            if (groupOf.Count == 0 || !item || GameState.currentlyLoading) return;
+            var save = item.GetComponent<SaveablePrefab>(); if (!save) return;
+            int parent = save.GetParentObject(); if (parent == -2 || parent == -3) return;
+            Take(save.instanceId);
+        }
+        internal static void Save()
+        {
+            var data = GameState.modData; if (data == null) return;
+            if (Uninstall.Prepared) { data.Remove(Key); return; }
+            if (members.Count == 0 && unread != null) { data[Key] = unread; return; }
+            try { data[Key] = Rules.GroupsWrite(members.Values); }
+            catch (Exception e) { Plugin.Log?.LogError("The wood groups could not be written; the save keeps them as last saved. " + e); }
+        }
+        internal static void Load()
+        {
+            groupOf.Clear(); members.Clear(); itemOf.Clear(); next = 1; unread = null; GroupKeys.Forget();
+            var data = GameState.modData; if (data == null || !data.TryGetValue(Key, out string text)) return;
+            var read = Rules.GroupsRead(text, out bool known);
+            if (!known) { unread = text; Plugin.Log?.LogWarning("The wood groups were saved in a form this build can't read: planks and poles load in no group, and the save keeps the text."); return; }
+            foreach (var ids in read) { int g = next++; members[g] = ids; foreach (var id in ids) groupOf[id] = g; }
+            if (members.Count > 0) Plugin.Log?.LogInfo("Wood groups loaded: " + members.Count + " group(s) of " + groupOf.Count + " plank(s) and pole(s).");
+        }
+    }
+    internal static class GroupKeys
+    {
+        internal static readonly List<ShipItem> Selected = new List<ShipItem>();
+        internal static Func<bool> TestSelect, TestMake;
+        internal static string LastNotice;
+        private static Rules.KeyTap selectTap, makeTap;
+        private static readonly List<ShipItem> flashed = new List<ShipItem>(), red = new List<ShipItem>();
+        private static ShipItem flashFor; private static float flashNext, flashListAt, redUntil;
+        private static ShipItemHammer swung; private static float swingFor, swingGiven; private static bool swinging, knocked;
+        internal static bool Swinging => swinging;
+        internal static bool Holding(GoPointer pointer) { var h = pointer ? pointer.GetHeldItem() as ShipItemHammer : null; return h && h.sold; }
+        internal static ShipItem PieceAt(GoPointer pointer) { var p = pointer ? pointer.GetPointedAtItem() : null; return p && p.sold && PoleCarry.Wood(p) ? p : null; }
+        internal static void Update(GoPointer pointer)
+        {
+            bool holding = Holding(pointer);
+            if (swinging) SwingStep(holding && ReferenceEquals(pointer.GetHeldItem(), swung) && !GameInput.GetKey(InputName.Activate));
+            if (red.Count > 0 && (!holding || Time.unscaledTime >= redUntil)) Unred();
+            if (!holding) { if (Selected.Count > 0) Clear(); selectTap = default; makeTap = default; if (!ReferenceEquals(flashFor, null)) flashFor = null; return; }
+            if (Selected.Count > 0) Prune();
+            if (!GameState.playing || GameState.inCursorMenu) { selectTap = default; makeTap = default; return; }
+            float now = Time.unscaledTime; bool spoil = GameInput.GetKey(InputName.Activate) || Input.mouseScrollDelta.y != 0;
+            bool select = selectTap.Step(TestSelect != null ? TestSelect() : RodKeys.Held(RodKeys.Key.GroupSelect), spoil, now);
+            bool make = makeTap.Step(TestMake != null ? TestMake() : RodKeys.Held(RodKeys.Key.MakeGroup), spoil, now);
+            var piece = PieceAt(pointer);
+            string notice = null;
+            if (select && piece) { notice = Select(piece); SwingStart((ShipItemHammer)pointer.GetHeldItem()); }
+            if (make) notice = Make(piece) ?? notice;
+            if (notice != null) { if (!ReferenceEquals(LastNotice, notice)) LastNotice = notice; Notice.Show(notice); }
+            Flash(piece, now);
+        }
+        internal static string Select(ShipItem piece)
+        {
+            if (WoodGroups.Of(piece) != 0) { Unselect(piece); return WoodGroups.Leave(piece); }
+            if (Selected.Contains(piece)) { Unselect(piece); return Rules.GroupUnselected(Selected.Count); }
+            var copy = piece.itemRigidbodyC;
+            if (!copy || piece.held || PoleCarry.Stored(piece) || copy.GetCurrentBox() || copy.inStove) return Rules.GroupCantHere;
+            if (!piece.nailed && !copy.attached && !PoleCarry.Riding(piece) && PoleCarry.Of(piece) == null) return Rules.GroupFixFirst;
+            if (Selected.Count > 0 && Selected[0].currentActualBoat != piece.currentActualBoat) return Rules.GroupMixed;
+            Selected.Add(piece); WoodFields.OverrideOutline(piece) = true;
+            return Rules.GroupSelected(Selected.Count, RodKeys.MakeGroupName());
+        }
+        internal static string Make(ShipItem pointed)
+        {
+            if (Selected.Count > 0) Prune();
+            if (Selected.Count == 0) return null;
+            int g = pointed ? WoodGroups.Of(pointed) : 0;
+            var all = new List<ShipItem>(Selected); int own = all.Count;
+            if (g != 0)
+            {
+                if (pointed.currentActualBoat != Selected[0].currentActualBoat) return Rules.GroupMixed;
+                var group = new List<ShipItem>(); WoodGroups.LiveMembers(g, null, group);
+                foreach (var m in group) if (!all.Contains(m)) all.Add(m);
+            }
+            else if (own < 2) return Rules.GroupTooFew;
+            var pieces = new List<Rules.RidePiece>(all.Count); foreach (var a in all) pieces.Add(PoleCarry.Piece(a));
+            var parts = Rules.TouchParts(all.Count, (a, b) => Rules.Touching(pieces[a], pieces[b], Rules.GroupGap));
+            var apart = new List<ShipItem>();
+            if (parts.Count > 1)
+            {
+                List<int> keep = null;
+                if (g == 0) foreach (var part in parts) if (keep == null || part.Count > keep.Count) keep = part;
+                foreach (var part in parts)
+                {
+                    bool ok = g != 0 ? part.Exists(i => i >= own) : part == keep;
+                    if (!ok) foreach (int i in part) if (i < own) apart.Add(all[i]);
+                }
+            }
+            if (apart.Count > 0) { Red(apart); return Rules.GroupApart(apart.Count); }
+            string done;
+            if (g != 0) { WoodGroups.Add(g, Selected); done = Rules.GroupAdded(WoodGroups.Size(g)); }
+            else { WoodGroups.Make(Selected); done = Rules.GroupMade(Selected.Count); }
+            Plugin.Log?.LogInfo(done + ".");
+            Clear();
+            return done;
+        }
+        private static void Unselect(ShipItem p) { if (Selected.Remove(p) && p) WoodFields.OverrideOutline(p) = false; }
+        internal static void Clear() { foreach (var p in Selected) if (p) WoodFields.OverrideOutline(p) = false; Selected.Clear(); }
+        private static void Prune()
+        {
+            for (int i = Selected.Count - 1; i >= 0; i--)
+            {
+                var p = Selected[i];
+                if (p && !p.held && p.itemRigidbodyC && !PoleCarry.Stored(p) && WoodGroups.Of(p) == 0) continue;
+                if (p) WoodFields.OverrideOutline(p) = false;
+                Selected.RemoveAt(i);
+            }
+        }
+        private static void Red(List<ShipItem> pieces) { Unred(); foreach (var p in pieces) if (p) { if (p.colChecker) p.colChecker.enabled = false; p.enableRedOutline = true; red.Add(p); } redUntil = Time.unscaledTime + 2; }
+        private static void Unred() { foreach (var p in red) if (p) { p.enableRedOutline = false; if (p.colChecker) p.colChecker.enabled = true; } red.Clear(); }
+        private static void Flash(ShipItem piece, float now)
+        {
+            int g = piece ? WoodGroups.Of(piece) : 0;
+            if (g == 0) { if (!ReferenceEquals(flashFor, null)) flashFor = null; return; }
+            if (piece != flashFor || now >= flashListAt) { if (!ReferenceEquals(flashFor, piece)) flashFor = piece; flashListAt = now + 1; WoodGroups.LiveMembers(g, piece, flashed); flashNext = 0; }
+            if (now < flashNext) return;
+            flashNext = now + .25f;
+            for (int i = 0; i < flashed.Count; i++) if (flashed[i]) flashed[i].FlashOutline(.35f);
+        }
+        private static void SwingStart(ShipItemHammer hammer)
+        {
+            if (swinging) SwingEnd();
+            if (!ReferenceEquals(swung, hammer)) swung = hammer;
+            swinging = true; knocked = false; swingFor = 0; swingGiven = 0;
+        }
+        private static void SwingStep(bool on)
+        {
+            if (!swung || !on) { SwingEnd(); return; }
+            swingFor += Time.deltaTime;
+            if (!knocked && swingFor >= Rules.SwingTime / 2) { knocked = true; if (UISoundPlayer.instance) UISoundPlayer.instance.PlayUISound(UISounds.winchClick, 1, .7f); }
+            if (swingFor >= Rules.SwingTime) { SwingEnd(); return; }
+            float angle = Rules.SwingAngle(swingFor); swung.heldRotationOffset += angle - swingGiven; swingGiven = angle;
+        }
+        private static void SwingEnd() { if (swung) swung.heldRotationOffset -= swingGiven; swingGiven = 0; swinging = false; }
+        internal static void Forget() { Clear(); Unred(); flashFor = null; flashed.Clear(); LastNotice = null; if (swinging) SwingEnd(); }
     }
     internal static class PoleGhost
     {
@@ -4907,19 +5642,49 @@ namespace TentandPlank
             }
         }
         private static ShipItem fixedFor; private static float fixedUntil; private static bool fixedOn;
+        private static int groupState = -1, groupStamp = -1, groupCount, groupLines; private static string groupGame, groupText; private static List<(string key, string what)> groupHints;
+        private static bool ShowGroup(LookUI ui, GoPointerButton button)
+        {
+            var piece = button as ShipItem;
+            if (!global::Settings.controlsTextEnabled || !piece || !piece.sold || !PoleCarry.Wood(piece) || !GroupKeys.Holding(WoodFields.LookPointer(ui))) return false;
+            var text = WoodFields.ControlsText(ui); if (!text || !Make(ui)) return true;
+            bool grouped = WoodGroups.Of(piece) != 0, selected = GroupKeys.Selected.Contains(piece); int count = GroupKeys.Selected.Count;
+            int state = (grouped ? 1 : 0) | (selected ? 2 : 0) | (count << 2), keys = RodKeys.Stamp(); string game = text.text;
+            if (state != groupState || keys != groupStamp || groupHints == null || !string.Equals(game, groupGame, StringComparison.Ordinal))
+            {
+                groupState = state; groupStamp = keys; groupGame = game;
+                groupHints = Rules.GroupHintLines(RodKeys.GroupSelectName(), RodKeys.MakeGroupName(), grouped, selected, count, grouped);
+                var lines = Rules.PointedControlLines(game, groupHints, out groupCount);
+                groupText = string.Join("\n", lines); groupLines = lines.Count;
+            }
+            text.text = groupText;
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                bool on = i < groupCount; if (on) Key(i, groupHints[i].key);
+                if (on) boxes[i].transform.localPosition = lastLine - lineStep * (groupLines - 1 - i);
+                if (boxes[i].gameObject.activeSelf != on) boxes[i].gameObject.SetActive(on);
+            }
+            covered = groupCount > 0 && TakesLeft(game) ? 1 : 0;
+            return true;
+        }
         internal static void ShowPointed(LookUI ui, GoPointerButton button)
         {
+            if (ShowGroup(ui, button)) return;
             var rod = button as ShipItem;
-            if (!global::Settings.controlsTextEnabled || !rod || rod != WoodPoles.Pointed(WoodFields.LookPointer(ui))) return;
-            if (rod != fixedFor || Time.unscaledTime >= fixedUntil) { fixedFor = rod; fixedUntil = Time.unscaledTime + 1; fixedOn = WoodShape.IsCut(rod) || PoleCarry.ThingsOn(rod); }
+            if (!global::Settings.controlsTextEnabled || !rod) return;
+            if (WoodBends.Making(rod)) { ShowBend(ui); return; }
+            if (rod != WoodPoles.Pointed(WoodFields.LookPointer(ui))) return;
+            if (rod != fixedFor || Time.unscaledTime >= fixedUntil) { fixedFor = rod; fixedUntil = Time.unscaledTime + 1; fixedOn = PoleCarry.ThingsOn(rod); }
             if (fixedOn) return;
-            bool pole = WoodPoles.IsPole(rod);
+            bool pole = WoodPoles.IsPole(rod), cut = WoodShape.IsCut(rod), bends = WoodBends.Bendable(rod);
+            if (cut && !bends) return;
             var text = WoodFields.ControlsText(ui); if (!text || !Make(ui)) return;
-            string game = text.text; int keys = RodKeys.Stamp();
-            if (pole != pointedPole || keys != pointedStamp || pointedSizes == null || !string.Equals(game, pointedGame, StringComparison.Ordinal))
+            string game = text.text, bendKey = RodKeys.ThrowName(); int keys = RodKeys.Stamp();
+            if (pole != pointedPole || cut != pointedCut || bends != pointedBends || keys != pointedStamp || !ReferenceEquals(bendKey, pointedBendKey) || pointedSizes == null || !string.Equals(game, pointedGame, StringComparison.Ordinal))
             {
-                pointedPole = pole; pointedStamp = keys; pointedGame = game;
-                pointedSizes = Rules.RodSizeLines(pole, RodKeys.LengthPair(pole), RodKeys.WidthPair(pole), RodKeys.ThickPair());
+                pointedPole = pole; pointedCut = cut; pointedBends = bends; pointedStamp = keys; pointedBendKey = bendKey; pointedGame = game;
+                pointedSizes = cut ? new List<(string key, string what)>() : Rules.RodSizeLines(pole, RodKeys.LengthPair(pole), RodKeys.WidthPair(pole), RodKeys.ThickPair());
+                if (bends) pointedSizes.Add((bendKey, "bend"));
                 var lines = Rules.PointedControlLines(game, pointedSizes, out pointedCount);
                 pointedText = string.Join("\n", lines); pointedLines = lines.Count;
             }
@@ -4930,12 +5695,41 @@ namespace TentandPlank
                 if (on) boxes[i].transform.localPosition = lastLine - lineStep * (pointedLines - 1 - i);
                 if (boxes[i].gameObject.activeSelf != on) boxes[i].gameObject.SetActive(on);
             }
+            covered = pointedCount > 0 && TakesLeft(game) ? 1 : 0;
         }
-        private static bool pointedPole; private static int pointedStamp = -1, pointedCount, pointedLines; private static string pointedGame, pointedText;
-        private static List<(string key, string what)> pointedSizes;
+        private static bool pointedPole, pointedCut, pointedBends; private static int pointedStamp = -1, pointedCount, pointedLines; private static string pointedGame, pointedText, pointedBendKey;
+        private static List<(string key, string what)> pointedSizes, bendLines; private static string bendText;
+        private static void ShowBend(LookUI ui)
+        {
+            var text = WoodFields.ControlsText(ui); if (!text || !Make(ui)) return;
+            var lines = WoodBends.Lines();
+            if (!ReferenceEquals(lines, bendLines)) { bendLines = lines; bendText = string.Join("\n", lines.Select(l => l.what)); }
+            var l0 = WoodFields.TextLicon(ui); var r0 = WoodFields.TextRIcon(ui);
+            if (l0 && l0.gameObject.activeSelf) l0.gameObject.SetActive(false);
+            if (r0 && r0.gameObject.activeSelf) r0.gameObject.SetActive(false);
+            if (!string.Equals(text.text, bendText, StringComparison.Ordinal)) text.text = bendText;
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                bool on = i < lines.Count; if (on) Key(i, lines[i].key);
+                if (on) boxes[i].transform.localPosition = lastLine - lineStep * (lines.Count - 1 - i);
+                if (boxes[i].gameObject.activeSelf != on) boxes[i].gameObject.SetActive(on);
+            }
+            covered = 2;
+        }
+        internal const string NudgeGuid = "com.dizzy.sailwind.nudge";
+        private static int covered;
+        private static bool TakesLeft(string game) => game != null && game.Length > 0 && game[0] == '\n' && game.IndexOf('\n', 1) < 0;
+        internal static void Guard(LookUI ui)
+        {
+            if (covered == 0 || ui != owner) return;
+            var l = WoodFields.TextLicon(ui); if (l && l.gameObject.activeSelf) l.gameObject.SetActive(false);
+            if (covered < 2) return;
+            var r = WoodFields.TextRIcon(ui); if (r && r.gameObject.activeSelf) r.gameObject.SetActive(false);
+        }
         internal static void Hide(LookUI ui)
         {
             if (ui != owner || boxes == null) return;
+            covered = 0;
             foreach (var b in boxes) if (b && b.gameObject.activeSelf) b.gameObject.SetActive(false);
         }
         private static void Key(int i, string key) { if (boxKeys[i] != key) { boxKeys[i] = key; boxes[i].text = key; } }
@@ -4965,6 +5759,10 @@ namespace TentandPlank
     { static void Postfix(LookUI __instance) => RodHints.Hide(__instance); }
     internal static class RodPointedHintPatch
     { internal static void Postfix(LookUI __instance, GoPointerButton button) { if (WoodPoles.Registered) RodHints.ShowPointed(__instance, button); } }
+    internal static class RodHintIconGuardPatch
+    { internal static void Postfix(LookUI __instance) => RodHints.Guard(__instance); }
+    [HarmonyPatch(typeof(LookUI), "SetAltIcons"), HarmonyPriority(Priority.Last), HarmonyAfter(RodHints.NudgeGuid)] internal static class RodHintAltIconsPatch
+    { static void Postfix(LookUI __instance) => RodHints.Guard(__instance); }
 
     internal static class WoodVendors
     {

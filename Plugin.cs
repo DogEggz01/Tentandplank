@@ -24,7 +24,7 @@ namespace TentandPlank
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string Guid = "DogEggz.TentandPlank";
-        public const string Version = "1.1.10";
+        public const string Version = "1.2.0";
         internal const string Namespace = "TentandPlank";
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -97,7 +97,7 @@ namespace TentandPlank
         internal static ConfigEntry<string> TarpColour, TarpColourCode;
         internal static ConfigEntry<string> PlankTexture, PlankColour, PlankColourCode;
         internal static ConfigEntry<string> PoleTexture, PoleColour, PoleColourCode;
-        internal static ConfigEntry<KeyboardShortcut> BraceKey, PuntKey, SnapKey;
+        internal static ConfigEntry<KeyboardShortcut> BraceKey, PuntKey, SnapKey, GroupSelectKey, MakeGroupKey;
         internal static ConfigEntry<KeyboardShortcut> PoleLongerKey, PoleShorterKey, PoleThickerKey, PoleThinnerKey,
             PlankLongerKey, PlankShorterKey, PlankWiderKey, PlankNarrowerKey, PlankThickerKey, PlankThinnerKey;
         internal static ConfigEntry<bool> ShowRodWeight;
@@ -197,6 +197,8 @@ namespace TentandPlank
             PoleThinnerKey = Key("Wood pole", "Thinner key", KeyCode.L, "Decrease thickness", "Thin a held or attached (not nailed) pole.");
             PuntKey = Key("Wood pole", "Punt mode key", KeyCode.P, "Punt mode key", "Hold a pole upright to punt: Q forward, R back.");
             SnapKey = Key("Wood pole", "Snap key", KeyCode.LeftShift, "Snap key", "Hold to snap a plank or pole you place to a placed one beside it or end to end.");
+            GroupSelectKey = Key("Wood pole", "Group select key", KeyCode.Q, "Group select key", "With the hammer: select a plank or pole for a group, or take a grouped one out.");
+            MakeGroupKey = Key("Wood pole", "Make group key", KeyCode.E, "Make group key", "With the hammer: make the selected pieces a group, or add them to the group you point at.");
             PlankLongerKey = Key("Wood plank", "Longer key", KeyCode.Q, "Increase length", "Lengthen a plank being placed or attached (not nailed) by 0.1 m.");
             PlankShorterKey = Key("Wood plank", "Shorter key", KeyCode.E, "Decrease length", "Shorten a plank being placed or attached (not nailed) by 0.1 m.");
             PlankWiderKey = Key("Wood plank", "Wider key", KeyCode.O, "Increase width", "Widen a plank being placed or attached (not nailed) by 0.05 m.");
@@ -542,11 +544,12 @@ namespace TentandPlank
         static void Prefix()
         {
             WoodCuts.Save();
+            WoodGroups.Save();
             try { World.Save(); }
             catch (Exception e) { Plugin.Log.LogError("Tent and Plank data not saved (the save's previous copy is kept). " + e); World.KeepLastGood(); }
         }
     }
-    [HarmonyPatch(typeof(SaveLoadManager), "LoadModData")] internal static class LoadPatch { static void Postfix() { WoodCuts.Load(); World.Load(); } }
+    [HarmonyPatch(typeof(SaveLoadManager), "LoadModData")] internal static class LoadPatch { static void Postfix() { WoodCuts.Load(); WoodGroups.Load(); World.Load(); } }
 
     internal static class CargoRecords
     {
@@ -622,7 +625,10 @@ namespace TentandPlank
     { static void Prefix(ShipItem item) { var area = item ? Fields.Get<ShopArea>(item, "shopArea") : null; if (area) area.itemsForSale.Remove(item); } }
     [HarmonyPatch(typeof(EconomyUI), "SellGood")] internal static class BookSaleValuePatch
     {
-        internal struct Sale { internal int currency, price, goods; internal float factor; internal IslandMarket market; internal int good; }
+        internal struct Sale { internal int currency, goods, cut; internal IslandMarket market; internal int good; }
+        internal static int OpenGood = -1, OpenCurrency, OpenItem, OpenCut;
+        internal static bool LogDue, ReceiptDue;
+        [HarmonyPriority(Priority.First)]
         static void Prefix(EconomyUI __instance, out Sale __state)
         {
             __state = default;
@@ -635,13 +641,33 @@ namespace TentandPlank
                 if (g && (int)Fields.Call(area, "GetGoodIndex", g) == good && (bool)Fields.Call(area, "IsGoodValid", g)) { crate = g; break; }
             float factor = crate ? CargoCondition.Factor(crate.GetComponent<ShipItem>()) : 1;
             if (factor >= 1) return;
-            __state = new Sale { currency = (int)Fields.Get<Currency>(__instance, "currentPlayerCurrency"), market = market, good = good, factor = factor,
-                goods = market.currentPlayerGoods[good], price = (int)Fields.Call(__instance, "GetSellPrice", market.GetPortIndex(), good) };
+            int price = (int)Fields.Call(__instance, "GetSellPrice", market.GetPortIndex(), good), cut = price - Mathf.RoundToInt(price * factor);
+            if (cut <= 0) return;
+            __state = new Sale { currency = (int)Fields.Get<Currency>(__instance, "currentPlayerCurrency"), market = market, good = good, cut = cut,
+                goods = market.currentPlayerGoods[good] };
+            OpenGood = good; OpenCurrency = __state.currency; OpenItem = PrefabsDirectory.GoodToItemIndex(good); OpenCut = cut; LogDue = ReceiptDue = true;
         }
         static void Postfix(Sale __state)
         {
             if (!__state.market || __state.market.currentPlayerGoods[__state.good] >= __state.goods) return;
-            PlayerGold.currency[__state.currency] -= __state.price - Mathf.RoundToInt(__state.price * __state.factor);
+            PlayerGold.currency[__state.currency] -= __state.cut;
+        }
+        static Exception Finalizer(Exception __exception) { OpenGood = -1; LogDue = ReceiptDue = false; return __exception; }
+    }
+    [HarmonyPatch(typeof(DayLog), "LogTransaction", new[] { typeof(int), typeof(ShipItem) })] internal static class BookSaleLogPatch
+    {
+        static void Prefix(ref int price, ShipItem item)
+        {
+            if (!BookSaleValuePatch.LogDue || price <= 0 || !item || item.gameObject != PrefabsDirectory.instance.directory[BookSaleValuePatch.OpenItem]) return;
+            BookSaleValuePatch.LogDue = false; price -= BookSaleValuePatch.OpenCut;
+        }
+    }
+    [HarmonyPatch(typeof(EconomyUIReceiptScribe), "AddTransaction")] internal static class BookSaleReceiptPatch
+    {
+        static void Prefix(int goodIndex, int amount, ref int price, int currency)
+        {
+            if (!BookSaleValuePatch.ReceiptDue || amount != -1 || goodIndex != BookSaleValuePatch.OpenGood || currency != BookSaleValuePatch.OpenCurrency) return;
+            BookSaleValuePatch.ReceiptDue = false; price -= BookSaleValuePatch.OpenCut;
         }
     }
 
@@ -717,6 +743,7 @@ namespace TentandPlank
                 NailedCargoControlsPatch.Postfix(__instance, button, ___controlsText);
                 TarpKnotHint.Postfix(__instance, button, ___controlsText);
             }
+            [HarmonyPostfix, HarmonyPriority(Priority.Last), HarmonyAfter(RodHints.NudgeGuid)] static void PostfixAfterNudge(LookUI __instance) => RodHintIconGuardPatch.Postfix(__instance);
         }
         [HarmonyPatch(typeof(PrefabsDirectory), "Start")] internal static class PrefabsDirectoryStart
         {
